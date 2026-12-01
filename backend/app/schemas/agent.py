@@ -10,7 +10,7 @@ class GoalAnalysis(BaseModel):
     """Structured output of the Goal Understanding Agent."""
 
     goal: str = Field(..., min_length=3)
-    topic: str = Field(..., min_length=2)
+    topic: str = Field(default="Research Topic")
     requirements: list[str] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
     expected_output: str = "Structured research report with verified citations"
@@ -22,9 +22,9 @@ class GoalAnalysis(BaseModel):
 class PlannedTask(BaseModel):
     """A single decomposed research subtask."""
 
-    task_id: str
+    task_id: str = "t1"
     title: str
-    description: str
+    description: str = ""
     assigned_tool: str = "web_search"
     priority: int = Field(default=1, ge=1, le=10)
     complexity: Literal["low", "medium", "high"] = "medium"
@@ -52,6 +52,13 @@ class ToolSelection(BaseModel):
     hitl_reason: str = ""
 
 
+class ObservationExtraction(BaseModel):
+    """Compact schema for LLM extraction inside the Observation Agent."""
+
+    summary: str = ""
+    extracted_facts: list[str] = Field(default_factory=list)
+
+
 class ObservationRecord(BaseModel):
     """Structured finding extracted by the Observation Agent."""
 
@@ -68,16 +75,16 @@ class ObservationRecord(BaseModel):
 class EvaluationResult(BaseModel):
     """Structured output of the Evaluation & Reflection Agent."""
 
-    goal_complete: bool
-    coverage_score: float = Field(ge=0.0, le=100.0)
-    relevance_score: float = Field(ge=0.0, le=100.0)
-    source_quality_score: float = Field(ge=0.0, le=100.0)
-    evidence_score: float = Field(ge=0.0, le=100.0)
+    goal_complete: bool = False
+    coverage_score: float = Field(default=50.0, ge=0.0, le=100.0)
+    relevance_score: float = Field(default=50.0, ge=0.0, le=100.0)
+    source_quality_score: float = Field(default=50.0, ge=0.0, le=100.0)
+    evidence_score: float = Field(default=50.0, ge=0.0, le=100.0)
     missing_requirements: list[str] = Field(default_factory=list)
     unsupported_claims: list[str] = Field(default_factory=list)
     contradictions: list[str] = Field(default_factory=list)
-    next_action: str
-    reason: str
+    next_action: str = "continue"
+    reason: str = ""
 
 
 class DecisionProposal(BaseModel):

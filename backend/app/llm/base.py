@@ -26,6 +26,23 @@ def extract_json_block(text: str) -> dict:
     return json.loads(cleaned)
 
 
+def _compact_schema_hint(schema: type[BaseModel]) -> str:
+    """Produce a compact JSON field template that small local models follow reliably."""
+    raw = schema.model_json_schema()
+    props = raw.get("properties", {})
+    required = set(raw.get("required", []))
+    lines = []
+    for name, info in props.items():
+        t = info.get("type") or (
+            " | ".join(x.get("type", "any") for x in info.get("anyOf", [])) or "any"
+        )
+        if "enum" in info:
+            t = " | ".join(repr(v) for v in info["enum"])
+        req_tag = "required" if name in required else "optional"
+        lines.append(f'  "{name}": <{t}> ({req_tag})')
+    return "{\n" + ",\n".join(lines) + "\n}"
+
+
 class BaseLLMProvider(ABC):
     """Provider-independent async LLM interface."""
 
@@ -53,11 +70,11 @@ class BaseLLMProvider(ABC):
         retries: int = 2,
     ) -> T:
         """Generate JSON conforming to a Pydantic schema with retry on parse failure."""
-        schema_json = json.dumps(schema.model_json_schema(), indent=2)
+        schema_hint = _compact_schema_hint(schema)
         augmented_system = (
             f"{system_prompt}\n\n"
-            "You MUST respond with ONLY a valid JSON object matching this JSON schema:\n"
-            f"{schema_json}"
+            f"Respond with ONLY a valid JSON object for {schema.__name__} using these exact keys:\n"
+            f"{schema_hint}"
         )
         last_error = ""
         current_prompt = user_prompt

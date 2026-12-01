@@ -38,11 +38,23 @@ async def evaluation_node(state: ResearchState) -> dict[str, Any]:
         f"Observations:\n" + "\n".join(obs_summaries)
     )
 
-    eval_res = await llm.generate_structured(
-        system_prompt=EVALUATION_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        schema=EvaluationResult,
-    )
+    try:
+        eval_res = await llm.generate_structured(
+            system_prompt=EVALUATION_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            schema=EvaluationResult,
+        )
+    except Exception as exc:
+        eval_res = EvaluationResult(
+            goal_complete=False,
+            coverage_score=50.0,
+            relevance_score=60.0,
+            source_quality_score=60.0,
+            evidence_score=50.0,
+            missing_requirements=[] if len(pending) > 0 else ["Additional evidence verification"],
+            next_action="continue_next_task" if pending else "replan",
+            reason=f"Fallback evaluation after schema parse error ({exc}).",
+        )
     eval_dict = eval_res.model_dump()
 
     duration_ms = int((time.perf_counter() - start) * 1000)

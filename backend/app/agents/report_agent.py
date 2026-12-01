@@ -46,11 +46,20 @@ async def final_report_node(state: ResearchState) -> dict[str, Any]:
         f"Available Sources: {[{'title': s.get('title'), 'url': s.get('url')} for s in sources]}"
     )
 
-    body = await llm.generate_text(
-        system_prompt=REPORT_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        max_tokens=2800,
-    )
+    try:
+        body = await llm.generate_text(
+            system_prompt=REPORT_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            max_tokens=900,
+        )
+    except Exception as exc:
+        facts_md = "\n".join(f"- {c['claim']}" for c in verified_cits) or "- See retrieved sources below."
+        body = (
+            f"# Research Report: {state['raw_goal']}\n\n"
+            f"## Executive Summary\n"
+            f"Report synthesized from collected verified findings (LLM narrative fallback: {exc}).\n\n"
+            f"## Verified Findings\n{facts_md}\n"
+        )
 
     if unavailable_tasks:
         body += "\n\n## Unavailable / Unresolved Areas\n" + "\n".join(f"- {t}" for t in unavailable_tasks)

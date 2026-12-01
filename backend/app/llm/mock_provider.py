@@ -113,6 +113,17 @@ class MockLLMProvider(BaseLLMProvider):
                 ]
             return schema.model_validate({"strategy_summary": "Iterative multi-source research plan", "tasks": tasks})
 
+        if name == "ObservationExtraction":
+            return schema.model_validate(
+                {
+                    "summary": "Extracted structured findings from retrieved sources.",
+                    "extracted_facts": [
+                        "Agentic loops combine planning, tool execution, observation, and reflection.",
+                        "Hybrid retrieval fuses vector similarity with BM25 keyword scores.",
+                    ],
+                }
+            )
+
         if name == "ObservationRecord":
             m = re.search(r"Task ID:\s*(\S+)", user_prompt)
             task_id = m.group(1) if m else "t1"

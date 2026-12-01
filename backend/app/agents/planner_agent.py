@@ -58,10 +58,14 @@ async def planning_node(state: ResearchState) -> dict[str, Any]:
     )
 
     new_tasks = [t.model_dump() for t in plan.tasks]
-    # Enforce tool permissions (disable web or rag if toggled off)
+    seen_ids = {t.get("task_id") for t in existing_plan}
+    # Enforce tool permissions and guarantee unique task IDs
     for idx, t in enumerate(new_tasks, start=1):
         if is_replan:
             t["task_id"] = f"replan_{state.get('replan_count', 0) + 1}_{idx}"
+        elif not t.get("task_id") or t["task_id"] in seen_ids:
+            t["task_id"] = f"t{idx}"
+        seen_ids.add(t["task_id"])
         if not use_web and t["assigned_tool"] in {"web_search", "web_fetch"}:
             t["assigned_tool"] = "hybrid_search"
         if not use_rag and t["assigned_tool"] in {"hybrid_search", "vector_search", "bm25_search", "document_search"}:
@@ -70,6 +74,9 @@ async def planning_node(state: ResearchState) -> dict[str, Any]:
             t["query_hint"] = f"{goal_analysis.get('topic', state['raw_goal'])} {t['title']}"
 
     combined_plan = existing_plan + new_tasks if is_replan else new_tasks
+    valid_ids = {t["task_id"] for t in combined_plan}
+    for t in combined_plan:
+        t["dependencies"] = [d for d in t.get("dependencies", []) if d in valid_ids and d != t["task_id"]]
     pending = [t for t in combined_plan if t.get("status") in {"pending", "in_progress"}]
 
     duration_ms = int((time.perf_counter() - start) * 1000)

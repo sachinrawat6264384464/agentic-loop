@@ -9,7 +9,7 @@ from app.agents.state import ResearchState
 from app.core.config import get_settings
 from app.llm.factory import get_llm_provider
 from app.prompts.observation_prompt import OBSERVATION_SYSTEM_PROMPT
-from app.schemas.agent import ObservationRecord
+from app.schemas.agent import ObservationExtraction, ObservationRecord
 from app.services.event_bus import get_event_bus
 
 
@@ -53,25 +53,41 @@ async def observation_node(state: ResearchState) -> dict[str, Any]:
     else:
         llm = get_llm_provider(cfg.get("llm_provider"), cfg.get("llm_model"))
         evidence_text = "\n\n".join(
-            f"Title: {it.get('title')}\nURL: {it.get('url')}\nContent: {it.get('content') or it.get('snippet')}"
-            for it in items[:5]
+            f"Title: {it.get('title')}\nURL: {it.get('url')}\nSnippet: {str(it.get('snippet') or it.get('content'))[:400]}"
+            for it in items[:3]
         )
         user_prompt = (
             f"Task ID: {current_task['task_id']}\n"
             f"Task Title: {current_task['title']}\n"
             f"Retrieved Evidence:\n{evidence_text}"
         )
-        obs = await llm.generate_structured(
-            system_prompt=OBSERVATION_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            schema=ObservationRecord,
-        )
-        # Ensure URLs are strictly anchored to retrieved items (never fabricated)
         retrieved_urls = [it.get("url", "") for it in items if it.get("url")]
         retrieved_titles = [it.get("title", "") for it in items if it.get("title")]
-        obs.source_urls = retrieved_urls
-        obs.source_titles = retrieved_titles
-        obs.tool_name = tool_name
+        try:
+            extracted = await llm.generate_structured(
+                system_prompt=OBSERVATION_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                schema=ObservationExtraction,
+                retries=0,
+            )
+            summary = extracted.summary or f"Extracted {len(extracted.extracted_facts)} fact(s) for {current_task['title']}."
+            facts = [f for f in extracted.extracted_facts if isinstance(f, str) and f.strip()]
+        except Exception:
+            summary = f"Collected {len(items)} source snippet(s) for {current_task['title']}."
+            facts = [str(it.get("snippet", ""))[:240] for it in items[:3] if it.get("snippet")]
+
+        if not facts:
+            facts = [str(it.get("snippet", ""))[:240] for it in items[:2] if it.get("snippet")]
+
+        obs = ObservationRecord(
+            task_id=current_task["task_id"],
+            tool_name=tool_name,
+            success=True,
+            summary=summary,
+            extracted_facts=facts,
+            source_urls=retrieved_urls,
+            source_titles=retrieved_titles,
+        )
 
         for t in task_plan:
             if t["task_id"] == current_task["task_id"]:

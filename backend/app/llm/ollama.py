@@ -43,15 +43,17 @@ class OllamaLLMProvider(BaseLLMProvider):
         if json_mode:
             payload["format"] = "json"
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            timeout_cfg = httpx.Timeout(float(self.timeout), connect=10.0)
+            async with httpx.AsyncClient(timeout=timeout_cfg) as client:
                 resp = await client.post(f"{self.base_url}/api/chat", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
                 return data.get("message", {}).get("content", "")
         except httpx.HTTPError as exc:
+            detail = f"{type(exc).__name__}: {exc}".strip(": ")
             raise LLMUnavailableError(
-                f"Ollama unavailable at {self.base_url} (model={self.model}): {exc}. "
-                "Start Ollama and pull the model (e.g. `ollama pull llama3.1:8b`), "
+                f"Ollama unavailable at {self.base_url} (model={self.model}): {detail}. "
+                "Start Ollama and pull the model (e.g. `ollama pull qwen2.5:1.5b`), "
                 "or switch LLM_PROVIDER in .env."
             ) from exc
 
