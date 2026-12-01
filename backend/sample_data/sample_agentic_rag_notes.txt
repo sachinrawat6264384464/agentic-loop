@@ -1,0 +1,20 @@
+Agentic RAG (Retrieval-Augmented Generation) Architecture Notes
+
+1. Core Concept
+Agentic RAG extends traditional single-shot RAG by embedding autonomous AI agents inside a dynamic reasoning loop. Instead of executing one fixed query -> retrieve -> generate pipeline, an Agentic RAG system plans sub-queries, chooses between vector search, keyword search (BM25), web search, or document tools, evaluates retrieval quality, and iteratively refines queries when evidence is missing.
+
+2. Key Components
+- Goal Understanding & Query Planner: Breaks complex questions into multi-step retrieval tasks.
+- Router / Tool Selector: Dynamically routes between internal vector/BM25 stores and external web search.
+- Hybrid Retrieval + Reranking: Combines dense semantic vectors (e.g., BGE embeddings in Qdrant) with sparse keyword matching (BM25) via Reciprocal Rank Fusion (RRF), followed by a Cross-Encoder reranker (BGE Reranker).
+- Evaluation & Reflection Agent: Checks coverage, relevance, source quality, and groundedness before answering.
+- Citation Verifier: Maps generated claims back to retrieved chunks and flags unsupported claims.
+
+3. Framework Comparison
+- LangGraph: Explicit stateful graph orchestration with conditional edges, durable checkpointing, and human-in-the-loop (HITL) interrupts. Best for observable, cyclic agentic workflows.
+- CrewAI: Role-based multi-agent collaboration with high-level task delegation. Fast prototyping, less fine-grained state control than LangGraph.
+- AutoGen: Conversation-driven multi-agent messaging and code execution loops. Strong for multi-turn agent dialogs.
+
+4. Advantages and Limitations
+Advantages: Higher accuracy on multi-hop queries, self-correction on poor retrievals, transparent tool attribution.
+Limitations: Higher latency and token usage due to multiple iterations; requires strict loop budgets (max iterations, max tool calls, timeouts) to prevent infinite loops.
