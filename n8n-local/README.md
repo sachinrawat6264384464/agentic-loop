@@ -252,10 +252,21 @@ Ollama (`0.40.19`) runs locally on Windows (`http://127.0.0.1:11434`) with model
    - `N8N_INSTANCE_AI_MODEL=openai/qwen2.5:1.5b`
    - `N8N_INSTANCE_AI_MODEL_URL=http://host.docker.internal:11434/v1`
    - `N8N_INSTANCE_AI_MODEL_API_KEY=ollama`
-   *(Note: If you ever fill the UI modal manually, choose **Provider:** `Self-hosted or OpenAI-compatible endpoint`, **Base URL:** `http://host.docker.internal:11434/v1`, **API key:** `ollama`, **Model:** `qwen2.5:1.5b`. Small local models like `1.5b` work for chat/basic tasks, though complex multi-node workflow generation in n8n Assistant works best with larger models.)*
+   *(Note: If you ever fill the UI modal manually, choose **Provider:** `Self-hosted or OpenAI-compatible endpoint`, **Base URL:** `http://host.docker.internal:11434/v1`, **API key:** `ollama`, **Model:** `qwen2.5:1.5b`.)*
+   - **About "Add a code sandbox" (`http://sandbox.internal:3200`):** Close/skip this modal on an 8 GB RAM laptop. The optional n8n Assistant sandbox requires a separate `privileged: true` Docker-in-Docker multi-container stack (`4+ GB` RAM) or a paid Daytona account. All normal workflows and **AI Agent + Ollama** workflows run without it.
 2. **n8n Workflows (`Local Ollama (host.docker.internal)` credential + `02_ollama_ai_agent_demo.json`):**
    - Credential type: **Ollama** (`baseUrl = http://host.docker.internal:11434`, no API key needed).
    - Workflow `02 - Local Ollama AI Agent (qwen2.5:1.5b)` is published at `POST http://localhost:5678/webhook/ollama-agent` (secured with `X-Webhook-Secret`).
+   - **Use in your own workflow:** Open `http://localhost:5678/home/workflows` → add **Manual/Chat Trigger** → add **AI Agent** → connect **Ollama Chat Model** → select credential **`Local Ollama (host.docker.internal)`** and model **`qwen2.5:1.5b`**.
+
+### Current Verified Connectivity Summary
+
+| Component | Endpoint / Target | Status |
+| --- | --- | --- |
+| **n8n UI & Engine** | `http://localhost:5678` (`127.0.0.1:5678`) | Running & healthy (`SQLite` persisted in `n8n_local_data`) |
+| **Local Ollama** | `http://host.docker.internal:11434` (`qwen2.5:1.5b`) | Connected & verified (`200 OK`) |
+| **FastAPI Demo** | `http://127.0.0.1:8001` ↔ `localhost:5678` | Tested E2E (start on demand via `.\scripts\start_fastapi_demo.ps1`) |
+| **PostgreSQL 13** | `host.docker.internal:5433` | Port reachable (`OPEN`); add Postgres credential in n8n UI when ready |
 
 ---
 
