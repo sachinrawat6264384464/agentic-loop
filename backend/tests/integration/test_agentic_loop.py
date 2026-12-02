@@ -160,7 +160,11 @@ def test_fastapi_health_and_logs_endpoints() -> None:
     with TestClient(app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200
-        assert r.json()["status"] == "ok"
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["agent_count"] == 9
+        assert len(body["agents"]) == 10
+        assert len(body["tools"]) == 10
 
         logs_res = client.get("/api/logs/sessions")
         assert logs_res.status_code == 200

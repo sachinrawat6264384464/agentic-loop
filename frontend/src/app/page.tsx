@@ -15,12 +15,33 @@ interface SessionsResponse {
   sessions: SessionSummary[];
 }
 
+interface AgentInfo {
+  step: number;
+  id: string;
+  name: string;
+  stage: string;
+  uses_llm: boolean;
+  role: string;
+  output: string;
+  file: string;
+}
+
+interface ToolInfo {
+  name: string;
+  description: string;
+  requires_hitl: boolean;
+}
+
 interface HealthResponse {
   status: string;
   llm: Record<string, unknown>;
   database_backend: string;
   qdrant_mode: string;
   tools_registered: string[];
+  tools?: ToolInfo[];
+  agent_count?: number;
+  workflow_node_count?: number;
+  agents?: AgentInfo[];
 }
 
 export default function DashboardPage() {
@@ -48,13 +69,22 @@ export default function DashboardPage() {
     { label: "Failed", value: data?.summary.failed ?? 0, color: "text-rose-400" },
   ];
 
+  const stageColor = (stage: string) => {
+    if (stage.includes("Loop")) return "bg-indigo-950/80 text-indigo-300 border-indigo-800/70";
+    if (stage.includes("Routing")) return "bg-fuchsia-950/80 text-fuchsia-300 border-fuchsia-800/70";
+    if (stage.includes("Safety")) return "bg-amber-950/80 text-amber-300 border-amber-800/70";
+    if (stage.includes("Verification") || stage.includes("Synthesis"))
+      return "bg-emerald-950/80 text-emerald-300 border-emerald-800/70";
+    return "bg-sky-950/80 text-sky-300 border-sky-800/70";
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-white">Research Dashboard</h2>
           <p className="text-sm text-slate-400">
-            Monitor autonomous research runs, agentic loop logs, and system health.
+            Monitor autonomous research runs, all active agents, loop logs, and system health.
           </p>
         </div>
         <Link
@@ -85,7 +115,7 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
             System Diagnostics
           </h3>
-          <div className="mt-3 grid gap-3 text-sm md:grid-cols-3">
+          <div className="mt-3 grid gap-3 text-sm md:grid-cols-4">
             <div>
               <span className="text-slate-400">LLM Provider: </span>
               <span className="font-mono text-indigo-300">
@@ -97,10 +127,85 @@ export default function DashboardPage() {
               <span className="font-mono text-emerald-300">{health.database_backend}</span>
             </div>
             <div>
+              <span className="text-slate-400">Agents Used: </span>
+              <span className="font-mono text-fuchsia-300">
+                {health.agent_count ?? 9} Agents (+1 HITL Gate)
+              </span>
+            </div>
+            <div>
               <span className="text-slate-400">Tools Active: </span>
               <span className="font-mono text-sky-300">{health.tools_registered.length}</span>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Clear Agent Architecture & Role Breakdown */}
+      {health?.agents && health.agents.length > 0 && (
+        <div className="rounded-xl border border-slate-800 bg-[#0d1321] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+                Agents Used in the Agentic Loop ({health.agent_count ?? 9} Specialized Agents + 1 HITL Gate)
+              </h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Exact LangGraph workflow order: Goal → Plan → Tool Select → [HITL Gate] → Action → Observe → Evaluate → Decide (Loop / Re-plan) → Verify → Report
+              </p>
+            </div>
+            <span className="rounded-full border border-indigo-700/70 bg-indigo-950/60 px-3 py-1 text-xs font-medium text-indigo-300">
+              {health.workflow_node_count ?? health.agents.length} Workflow Nodes
+            </span>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {health.agents.map((ag) => (
+              <div
+                key={ag.id}
+                className="rounded-lg border border-slate-800/90 bg-slate-900/60 p-4 flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600/20 font-mono text-xs font-bold text-indigo-300">
+                        {String(ag.step).padStart(2, "0")}
+                      </span>
+                      <span className="font-semibold text-white text-sm">{ag.name}</span>
+                    </div>
+                    <span className={`rounded border px-2 py-0.5 text-[11px] font-medium ${stageColor(ag.stage)}`}>
+                      {ag.stage}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">{ag.role}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
+                  <span>
+                    Node: <code className="text-sky-300">{ag.id}</code> · Output:{" "}
+                    <code className="text-emerald-300">{ag.output}</code>
+                  </span>
+                  <span className={ag.uses_llm ? "text-amber-300" : "text-slate-400"}>
+                    {ag.uses_llm ? "LLM + Guardrails" : "Deterministic / Tool"}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {health.tools && health.tools.length > 0 && (
+            <div className="border-t border-slate-800 pt-4">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Registered Tools Used by Action Agent ({health.tools.length})
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {health.tools.map((t) => (
+                  <div key={t.name} className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-xs">
+                    <div className="font-mono font-semibold text-sky-300">{t.name}</div>
+                    <div className="mt-1 text-[11px] text-slate-400">{t.description}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
