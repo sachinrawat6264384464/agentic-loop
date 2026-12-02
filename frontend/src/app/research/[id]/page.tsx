@@ -63,13 +63,17 @@ export default function LiveExecutionPage() {
     refreshState().catch(() => {});
     const source = new EventSource(`${API_BASE}/api/research/${sessionId}/stream`);
     source.addEventListener("trace", (evt) => {
-      const parsed = JSON.parse((evt as MessageEvent).data) as TraceEvent;
-      setEvents((prev) => {
-        const exists = prev.some(
-          (p) => p.timestamp === parsed.timestamp && p.event_type === parsed.event_type && p.agent === parsed.agent
-        );
-        return exists ? prev : [...prev, parsed];
-      });
+      try {
+        const parsed = JSON.parse((evt as MessageEvent).data) as TraceEvent;
+        setEvents((prev) => {
+          const exists = prev.some(
+            (p) => p.timestamp === parsed.timestamp && p.event_type === parsed.event_type && p.agent === parsed.agent
+          );
+          return exists ? prev : [...prev, parsed];
+        });
+      } catch {
+        // Ignore malformed SSE payload
+      }
       refreshState().catch(() => {});
     });
     return () => source.close();
@@ -89,7 +93,8 @@ export default function LiveExecutionPage() {
   }
 
   const latestEvent = events[events.length - 1];
-  const latestEval = detail?.evaluations[detail.evaluations.length - 1];
+  const evals = detail?.evaluations ?? [];
+  const latestEval = evals.length > 0 ? evals[evals.length - 1] : undefined;
 
   return (
     <div className="space-y-6">
@@ -139,6 +144,21 @@ export default function LiveExecutionPage() {
           </div>
         </div>
       </div>
+
+      {/* Error Banner */}
+      {detail?.error_message && (
+        <div className="rounded-xl border border-rose-700/70 bg-rose-950/40 p-4 text-sm text-rose-200 space-y-2">
+          <div className="font-semibold text-rose-300">Execution Error</div>
+          <div className="font-mono text-xs">{detail.error_message}</div>
+          <div className="text-xs text-rose-300/90">
+            Tip: Open{" "}
+            <Link href="/settings" className="underline text-white">
+              Settings
+            </Link>{" "}
+            to switch LLM Provider (e.g. Mock for testing or OpenAI-compatible free API), or start Ollama locally.
+          </div>
+        </div>
+      )}
 
       {/* HITL Pause Banner */}
       {detail?.status === "paused_hitl" && (
@@ -197,9 +217,11 @@ export default function LiveExecutionPage() {
           )}
           {audit && (
             <div className="mt-4 border-t border-slate-800 pt-3 text-xs text-slate-400">
-              <div>Agents seen: {audit.agents_seen.join(", ") || "-"}</div>
-              <div>Decisions: {audit.decisions.join(" -> ") || "-"}</div>
-              {audit.issues.length > 0 && <div className="mt-1 text-amber-300">Issues: {audit.issues.join("; ")}</div>}
+              <div>Agents seen: {(audit.agents_seen ?? []).join(", ") || "-"}</div>
+              <div>Decisions: {(audit.decisions ?? []).filter(Boolean).join(" -> ") || "-"}</div>
+              {(audit.issues ?? []).length > 0 && (
+                <div className="mt-1 text-amber-300">Issues: {(audit.issues ?? []).join("; ")}</div>
+              )}
             </div>
           )}
         </div>

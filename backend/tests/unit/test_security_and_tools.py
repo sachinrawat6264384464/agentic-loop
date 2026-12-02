@@ -74,3 +74,14 @@ async def test_citation_verification_detects_mismatch() -> None:
     checks = res.metadata["checks"]
     assert checks[0]["verified"] is True
     assert checks[1]["verified"] is False
+
+
+def test_audit_session_trace_handles_empty_events() -> None:
+    from app.core.logging import audit_session_trace
+
+    audit = audit_session_trace([])
+    assert audit["healthy"] is False
+    assert audit["agents_seen"] == []
+    assert audit["decisions"] == []
+    assert audit["error_count"] == 0
+    assert len(audit["issues"]) == 1

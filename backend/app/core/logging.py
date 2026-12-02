@@ -137,8 +137,17 @@ def audit_session_trace(events: list[dict[str, Any]]) -> dict[str, Any]:
     if not events:
         return {
             "healthy": False,
+            "completed": False,
+            "paused_for_hitl": False,
             "total_events": 0,
-            "issues": ["No trace events found for this session."],
+            "max_iteration": 0,
+            "agents_seen": [],
+            "tool_call_count": 0,
+            "evaluation_count": 0,
+            "decisions": [],
+            "error_count": 0,
+            "errors": [],
+            "issues": ["No trace events found for this session yet."],
         }
 
     agents_seen = sorted({e.get("agent", "") for e in events if e.get("agent")})
