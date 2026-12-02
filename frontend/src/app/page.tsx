@@ -133,6 +133,16 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setSelectedAgentId(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
     if (!activeSessionId) return;
     setIsReplaying(false);
     setReplayIndex(0);
