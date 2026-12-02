@@ -24,7 +24,7 @@ def _chunks_to_items(hits: list[dict[str, Any]], source_type: str) -> list[Sourc
                 source_type=source_type,
                 title=f"{filename} (p.{page})",
                 url=h.get("source_url") or f"doc://{filename}#page={page}",
-                snippet=text[:400],
+                snippet=text[:1200],
                 content=sanitize_untrusted_text(text, source_label=f"{filename}#p{page}"),
                 score=float(h.get("score", 0.0)),
                 metadata={

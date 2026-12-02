@@ -53,8 +53,8 @@ async def observation_node(state: ResearchState) -> dict[str, Any]:
     else:
         llm = get_llm_provider(cfg.get("llm_provider"), cfg.get("llm_model"))
         evidence_text = "\n\n".join(
-            f"Title: {it.get('title')}\nURL: {it.get('url')}\nSnippet: {str(it.get('snippet') or it.get('content'))[:400]}"
-            for it in items[:3]
+            f"Title: {it.get('title')}\nURL: {it.get('url')}\nSnippet: {str(it.get('snippet') or it.get('content'))[:900]}"
+            for it in items[:5]
         )
         user_prompt = (
             f"Task ID: {current_task['task_id']}\n"
@@ -74,10 +74,10 @@ async def observation_node(state: ResearchState) -> dict[str, Any]:
             facts = [f for f in extracted.extracted_facts if isinstance(f, str) and f.strip()]
         except Exception:
             summary = f"Collected {len(items)} source snippet(s) for {current_task['title']}."
-            facts = [str(it.get("snippet", ""))[:240] for it in items[:3] if it.get("snippet")]
+            facts = [str(it.get("snippet", ""))[:900] for it in items[:4] if it.get("snippet")]
 
         if not facts:
-            facts = [str(it.get("snippet", ""))[:240] for it in items[:2] if it.get("snippet")]
+            facts = [str(it.get("snippet", ""))[:900] for it in items[:4] if it.get("snippet")]
 
         obs = ObservationRecord(
             task_id=current_task["task_id"],

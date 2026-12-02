@@ -36,7 +36,16 @@ def reciprocal_rank_fusion(
         merged.append(item)
 
     merged.sort(key=lambda x: x["rrf_score"], reverse=True)
-    return merged
+    deduped: list[dict[str, Any]] = []
+    seen_texts: set[str] = set()
+    for item in merged:
+        norm_text = " ".join(str(item.get("text", "")).split())
+        if norm_text and norm_text in seen_texts:
+            continue
+        if norm_text:
+            seen_texts.add(norm_text)
+        deduped.append(item)
+    return deduped
 
 
 def hybrid_retrieve(
