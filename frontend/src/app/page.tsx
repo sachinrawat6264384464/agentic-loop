@@ -93,8 +93,12 @@ export default function DashboardPage() {
   const [quickGoal, setQuickGoal] = useState("");
   const [launching, setLaunching] = useState(false);
   const [showLauncher, setShowLauncher] = useState(false);
-  const [useMockForQuickRun, setUseMockForQuickRun] = useState(false);
+  const [useMockForQuickRun, setUseMockForQuickRun] = useState(true);
   const [error, setError] = useState("");
+
+  // Replay Flow State
+  const [isReplaying, setIsReplaying] = useState(false);
+  const [replayIndex, setReplayIndex] = useState(0);
 
   async function loadOverview() {
     const [s, h, d] = await Promise.all([
@@ -106,8 +110,11 @@ export default function DashboardPage() {
     setHealth(h);
     setDocsData(d);
     if (!activeSessionId && s.sessions.length > 0) {
-      const running = s.sessions.find((x) => x.status === "running" || x.status === "paused_hitl");
-      setActiveSessionId((running || s.sessions[0]).id);
+      const preferred =
+        s.sessions.find((x) => x.status === "running" || x.status === "paused_hitl") ||
+        s.sessions.find((x) => x.status === "completed") ||
+        s.sessions[0];
+      setActiveSessionId(preferred.id);
     }
   }
 
@@ -127,6 +134,8 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!activeSessionId) return;
+    setIsReplaying(false);
+    setReplayIndex(0);
     loadSessionTrace(activeSessionId).catch(() => {});
 
     const source = new EventSource(`${API_BASE}/api/research/${activeSessionId}/stream`);
@@ -150,6 +159,41 @@ export default function DashboardPage() {
     });
     return () => source.close();
   }, [activeSessionId]);
+
+  const agents = health?.agents ?? [];
+
+  // Build replay sequence from real trace events (skipping orchestrator) or fallback to 10-step flow
+  const replaySteps = useMemo(() => {
+    const agentEvents = events.filter((e) => agents.some((a) => a.id === e.agent));
+    if (agentEvents.length > 0) {
+      return agentEvents.map((e) => ({
+        agentId: e.agent,
+        caption: `Iter ${e.iteration} · [${e.agent}] ${e.message}`,
+      }));
+    }
+    return agents.map((a) => ({
+      agentId: a.id,
+      caption: `Stage ${a.step}/${agents.length} · ${a.name}: ${a.role}`,
+    }));
+  }, [events, agents]);
+
+  useEffect(() => {
+    if (!isReplaying || replaySteps.length === 0) return;
+    const step = replaySteps[replayIndex % replaySteps.length];
+    if (step) setSelectedAgentId(step.agentId);
+
+    const timer = setInterval(() => {
+      setReplayIndex((idx) => {
+        const next = idx + 1;
+        if (next >= replaySteps.length) {
+          setIsReplaying(false);
+          return 0;
+        }
+        return next;
+      });
+    }, 1350);
+    return () => clearInterval(timer);
+  }, [isReplaying, replayIndex, replaySteps]);
 
   async function launchResearch(goalText: string) {
     if (!goalText.trim()) return;
@@ -192,17 +236,18 @@ export default function DashboardPage() {
     await loadSessionTrace(activeSessionId);
   }
 
-  const agents = health?.agents ?? [];
-
-  const { runtimeByAgent, activeAgentId } = useMemo(() => {
+  const { runtimeByAgent, activeAgentId, flowSourceId, flowTargetId } = useMemo(() => {
     const map: Record<string, AgentRuntimeState> = {};
     for (const ag of agents) {
       map[ag.id] = { status: "idle", lastMessage: ag.role, eventCount: 0, avgLatencyMs: 0 };
     }
     const latencies: Record<string, number[]> = {};
+    let prevAgent: string | null = null;
     let latestActive: string | null = null;
 
-    for (const ev of events) {
+    const visibleEvents = isReplaying ? events.slice(0, Math.max(1, replayIndex + 1)) : events;
+
+    for (const ev of visibleEvents) {
       const aid = ev.agent;
       if (!aid || !map[aid]) continue;
       map[aid].eventCount += 1;
@@ -220,13 +265,30 @@ export default function DashboardPage() {
       } else {
         map[aid].status = "done";
       }
-      latestActive = aid;
+      if (aid !== latestActive) {
+        prevAgent = latestActive;
+        latestActive = aid;
+      }
     }
 
     for (const [aid, arr] of Object.entries(latencies)) {
       if (arr.length > 0) {
         map[aid].avgLatencyMs = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
       }
+    }
+
+    if (isReplaying && replaySteps.length > 0) {
+      const currStep = replaySteps[replayIndex % replaySteps.length];
+      const prevStep = replayIndex > 0 ? replaySteps[(replayIndex - 1) % replaySteps.length] : null;
+      if (currStep && map[currStep.agentId]) {
+        map[currStep.agentId].status = "working";
+      }
+      return {
+        runtimeByAgent: map,
+        activeAgentId: currStep?.agentId || null,
+        flowSourceId: prevStep?.agentId || null,
+        flowTargetId: currStep?.agentId || null,
+      };
     }
 
     const isRunning = sessionDetail?.status === "running";
@@ -237,8 +299,10 @@ export default function DashboardPage() {
     return {
       runtimeByAgent: map,
       activeAgentId: isRunning ? latestActive : null,
+      flowSourceId: isRunning ? prevAgent : null,
+      flowTargetId: isRunning ? latestActive : null,
     };
-  }, [agents, events, sessionDetail?.status]);
+  }, [agents, events, sessionDetail?.status, isReplaying, replayIndex, replaySteps]);
 
   const ragStats = useMemo(() => {
     const docs = docsData?.documents ?? [];
@@ -268,25 +332,25 @@ export default function DashboardPage() {
         actionLabel: "Decide",
         onAction: () => setSelectedAgentId("human_approval_gate"),
       });
-    }
-    if (sessionDetail?.status === "failed" && sessionDetail.error_message) {
+    } else if (sessionDetail?.status === "failed" && sessionDetail.error_message) {
       list.push({
         agentId: "goal_understanding",
         agentLabel: "Goal Agent",
-        text: sessionDetail.error_message.slice(0, 60),
+        text: sessionDetail.error_message.slice(0, 55),
         actionLabel: "Inspect",
         onAction: () => setSelectedAgentId("goal_understanding"),
       });
-    }
-    const lastDecision = [...events].reverse().find((e) => e.event_type === "decision");
-    if (lastDecision) {
-      list.push({
-        agentId: "decision_engine",
-        agentLabel: "Director",
-        text: lastDecision.message,
-        actionLabel: "Review",
-        onAction: () => setSelectedAgentId("decision_engine"),
-      });
+    } else {
+      const lastDecision = [...events].reverse().find((e) => e.event_type === "decision");
+      if (lastDecision) {
+        list.push({
+          agentId: "decision_engine",
+          agentLabel: "Director",
+          text: lastDecision.message,
+          actionLabel: "Review",
+          onAction: () => setSelectedAgentId("decision_engine"),
+        });
+      }
     }
     return list;
   }, [sessionDetail, events]);
@@ -304,15 +368,19 @@ export default function DashboardPage() {
     ? runtimeByAgent[selectedAgentMeta.id]?.status || "idle"
     : "idle";
 
+  const replayCaption = isReplaying && replaySteps.length > 0
+    ? replaySteps[replayIndex % replaySteps.length].caption
+    : undefined;
+
   return (
-    <div className="-m-6 md:-m-8 min-h-screen bg-[#f3f5fb] p-5 md:p-7 text-slate-900 space-y-5">
+    <div className="min-w-0 rounded-2xl bg-[#f3f5fb] p-5 md:p-6 text-slate-900 space-y-4">
       {/* Top Light Command Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           <span className="rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-slate-900 shadow-sm border border-slate-200">
             ● Command Center
           </span>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-xl font-bold text-slate-900">Autonomous Research Floor</h2>
             <p className="text-xs text-slate-500">
               {agents.length > 0 ? `${health?.agent_count ?? 9} Agents + 1 HITL Gate` : "Loading agents"} · LLM:{" "}
@@ -329,18 +397,18 @@ export default function DashboardPage() {
             <select
               value={activeSessionId || ""}
               onChange={(e) => setActiveSessionId(e.target.value)}
-              className="max-w-[260px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm"
+              className="max-w-[230px] rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 shadow-sm"
             >
               {sessionsData.sessions.map((s) => (
                 <option key={s.id} value={s.id}>
-                  [{s.status}] {s.title.slice(0, 38)}
+                  [{s.status}] {s.title.slice(0, 34)}
                 </option>
               ))}
             </select>
           )}
           <button
             onClick={() => setShowLauncher((v) => !v)}
-            className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+            className="rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
           >
             + New research
           </button>
@@ -351,6 +419,36 @@ export default function DashboardPage() {
             Upload Docs
           </Link>
         </div>
+      </div>
+
+      {/* Sequential Workflow Stepper Strip (Makes overall flow immediately readable) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+        {agents.map((ag, idx) => {
+          const st = runtimeByAgent[ag.id]?.status || "idle";
+          const isSel = selectedAgentMeta?.id === ag.id;
+          return (
+            <div key={ag.id} className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => setSelectedAgentId(ag.id)}
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  isSel
+                    ? "bg-[#2563EB] text-white"
+                    : st === "done"
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : st === "working"
+                    ? "bg-blue-50 text-blue-800 border border-blue-300"
+                    : st === "error"
+                    ? "bg-rose-50 text-rose-800 border border-rose-200"
+                    : "bg-slate-50 text-slate-600 border border-slate-200"
+                }`}
+              >
+                <span className="font-mono opacity-75">{String(ag.step).padStart(2, "0")}</span>
+                <span>{ag.name.replace(" Agent", "")}</span>
+              </button>
+              {idx < agents.length - 1 && <span className="text-slate-300 text-xs">→</span>}
+            </div>
+          );
+        })}
       </div>
 
       {/* Quick Launch Research Bar */}
@@ -402,12 +500,14 @@ export default function DashboardPage() {
       )}
 
       {/* Main Stage: 3D Isometric Canvas + Slide-Over Agent Inspector Drawer */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className={selectedAgentMeta ? "xl:col-span-8" : "xl:col-span-12"}>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className={selectedAgentMeta ? "xl:col-span-8 min-w-0" : "xl:col-span-12 min-w-0"}>
           <AgentCommandCenter3D
             agents={agents}
             runtimeByAgent={runtimeByAgent}
             activeAgentId={activeAgentId}
+            flowSourceId={flowSourceId}
+            flowTargetId={flowTargetId}
             selectedAgentId={selectedAgentMeta?.id || null}
             onSelectAgent={(id) => setSelectedAgentId(id)}
             ragStats={ragStats}
@@ -419,16 +519,21 @@ export default function DashboardPage() {
               failed: sessionsData?.summary.failed ?? 0,
             }}
             callouts={callouts}
+            isReplaying={isReplaying}
+            onToggleReplay={() => {
+              setReplayIndex(0);
+              setIsReplaying((v) => !v);
+            }}
+            replayCaption={replayCaption}
           />
         </div>
 
-        {/* Right Slide-Over Agent Inspector Drawer (matching Screenshot 2) */}
+        {/* Right Slide-Over Agent Inspector Drawer */}
         {selectedAgentMeta && (
-          <aside className="xl:col-span-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col justify-between space-y-4">
+          <aside className="xl:col-span-4 min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col justify-between space-y-4">
             <div className="space-y-4">
-              {/* Breadcrumb + Close */}
               <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>
+                <span className="truncate">
                   Floor › {selectedAgentMeta.stage} ›{" "}
                   <strong className="text-slate-700">{selectedAgentMeta.name}</strong>
                 </span>
@@ -440,7 +545,6 @@ export default function DashboardPage() {
                 </button>
               </div>
 
-              {/* Agent Header */}
               <div className="flex items-start gap-3">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-sm font-bold text-white">
                   {String(selectedAgentMeta.step).padStart(2, "0")}
@@ -471,7 +575,6 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* DOING NOW */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   DOING NOW
@@ -481,7 +584,6 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* 3 KPI Boxes */}
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-xl border border-slate-200 p-2.5">
                   <div className="text-[10px] text-slate-400">Events run</div>
@@ -503,22 +605,15 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* Sparkline Activity Chart */}
               <div className="rounded-xl border border-slate-200 p-3">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   ACTIVITY, AGENT LATENCY TRACE
                 </div>
                 <svg viewBox="0 0 260 54" className="mt-2 h-14 w-full overflow-visible">
-                  <polyline
-                    fill="none"
-                    stroke="#4F46E5"
-                    strokeWidth="2"
-                    points={selectedSparkline}
-                  />
+                  <polyline fill="none" stroke="#4F46E5" strokeWidth="2" points={selectedSparkline} />
                 </svg>
               </div>
 
-              {/* Tools & Output */}
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   OUTPUT & FILE
@@ -533,14 +628,13 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* Recent Activity */}
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   RECENT ACTIVITY
                 </div>
-                <div className="mt-1.5 max-h-32 overflow-y-auto space-y-1.5 text-xs">
+                <div className="mt-1.5 max-h-28 overflow-y-auto space-y-1.5 text-xs">
                   {selectedAgentEvents.length > 0 ? (
-                    [...selectedAgentEvents].reverse().slice(0, 6).map((ev, idx) => (
+                    [...selectedAgentEvents].reverse().slice(0, 5).map((ev, idx) => (
                       <div key={idx} className="flex items-start justify-between gap-2 text-slate-700">
                         <span className="truncate">
                           <span className={ev.status === "error" ? "text-rose-500" : "text-blue-600"}>●</span>{" "}
@@ -558,7 +652,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Bottom Command / Control Box */}
             <div className="border-t border-slate-200 pt-3 space-y-2">
               {sessionDetail?.status === "paused_hitl" ? (
                 <div className="flex flex-wrap gap-2">
@@ -606,7 +699,7 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* Bottom Action & Queue Cards (matching Screenshot 1 bottom strip) */}
+      {/* Bottom Action & Queue Cards */}
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex items-start gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-500 text-xs font-bold text-white">

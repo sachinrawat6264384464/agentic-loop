@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 export interface AgentMeta {
   step: number;
@@ -33,12 +34,17 @@ interface Props {
   agents: AgentMeta[];
   runtimeByAgent: Record<string, AgentRuntimeState>;
   activeAgentId: string | null;
+  flowSourceId?: string | null;
+  flowTargetId?: string | null;
   selectedAgentId: string | null;
   onSelectAgent: (agentId: string) => void;
   ragStats: { docs: number; chunks: number };
   brainStats: { coverage: number; evidence: number; iteration: number };
   pipelineStats: { total: number; running: number; completed: number; failed: number };
   callouts: FloatingCallout[];
+  isReplaying?: boolean;
+  onToggleReplay?: () => void;
+  replayCaption?: string;
 }
 
 interface DeskLayout {
@@ -48,58 +54,123 @@ interface DeskLayout {
   rotY: number;
   shirtColor: number;
   zoneColor: number;
+  labelY: number;
+  labelDx?: number;
 }
 
+// Carefully spaced positions so projected isometric pills do not collide
 const DESK_LAYOUTS: DeskLayout[] = [
-  // Zone 1: Intake & Plan (Blue)
-  { id: "goal_understanding", shortLabel: "Goal Agent", pos: [-7.5, 0, -2.5], rotY: 0, shirtColor: 0x2563eb, zoneColor: 0x2563eb },
-  { id: "planning", shortLabel: "Planner", pos: [-4.2, 0, -3.5], rotY: 0, shirtColor: 0x1d4ed8, zoneColor: 0x2563eb },
+  // Zone 1: Intake & Plan (Blue - back-left)
+  { id: "goal_understanding", shortLabel: "Goal Agent", pos: [-8.2, 0, -4.4], rotY: 0, shirtColor: 0x2563eb, zoneColor: 0x2563eb, labelY: 1.95 },
+  { id: "planning", shortLabel: "Planner", pos: [-4.0, 0, -4.4], rotY: 0, shirtColor: 0x1d4ed8, zoneColor: 0x2563eb, labelY: 1.95 },
 
-  // Zone 2: Research & Tools (Orange)
-  { id: "tool_selection", shortLabel: "Tool Router", pos: [-5.8, 0, 1.4], rotY: 0, shirtColor: 0xea580c, zoneColor: 0xea580c },
-  { id: "action_execution", shortLabel: "Action Runner", pos: [-2.2, 0, 1.8], rotY: 0, shirtColor: 0xf97316, zoneColor: 0xea580c },
-  { id: "observation_processing", shortLabel: "Observer", pos: [1.1, 0, 1.4], rotY: 0, shirtColor: 0xea580c, zoneColor: 0xea580c },
+  // Zone 2: Research & Tools (Orange - center-left)
+  { id: "tool_selection", shortLabel: "Tool Router", pos: [-5.4, 0, 0.4], rotY: 0, shirtColor: 0xea580c, zoneColor: 0xea580c, labelY: 1.95 },
+  { id: "action_execution", shortLabel: "Action Runner", pos: [-1.4, 0, 0.8], rotY: 0, shirtColor: 0xf97316, zoneColor: 0xea580c, labelY: 1.95 },
+  { id: "observation_processing", shortLabel: "Observer", pos: [2.4, 0, 0.6], rotY: 0, shirtColor: 0xea580c, zoneColor: 0xea580c, labelY: 1.95 },
 
-  // Zone 3: Reflect & Decide (Emerald)
-  { id: "evaluation_reflection", shortLabel: "Evaluator", pos: [0.5, 0, 5.2], rotY: 0, shirtColor: 0x059669, zoneColor: 0x10b981 },
-  { id: "human_approval_gate", shortLabel: "HITL Gate", pos: [4.2, 0, 4.6], rotY: 0, shirtColor: 0xd97706, zoneColor: 0x10b981 },
+  // Zone 3: Reflect & HITL (Emerald - front-center)
+  { id: "evaluation_reflection", shortLabel: "Evaluator", pos: [-0.8, 0, 5.1], rotY: 0, shirtColor: 0x059669, zoneColor: 0x10b981, labelY: 1.95 },
+  { id: "human_approval_gate", shortLabel: "HITL Gate", pos: [3.2, 0, 5.1], rotY: 0, shirtColor: 0xd97706, zoneColor: 0x10b981, labelY: 1.95 },
 
-  // Director / Decision Command Desk (Top-Right Charcoal/Indigo)
-  { id: "decision_engine", shortLabel: "Director (Decision)", pos: [5.2, 0, -3.6], rotY: -Math.PI / 6, shirtColor: 0x1e293b, zoneColor: 0x4f46e5 },
+  // Director / Decision Command Desk (Top-Right Indigo/Charcoal)
+  { id: "decision_engine", shortLabel: "Director (Decision)", pos: [6.4, 0, -4.0], rotY: -Math.PI / 6, shirtColor: 0x1e293b, zoneColor: 0x4f46e5, labelY: 2.05 },
 
-  // Zone 4: Verify & Synthesis (Emerald / Slate)
-  { id: "citation_verifier", shortLabel: "Verifier", pos: [6.5, 0, 1.2], rotY: 0, shirtColor: 0x059669, zoneColor: 0x10b981 },
-  { id: "final_report", shortLabel: "Report Writer", pos: [7.6, 0, 4.5], rotY: 0, shirtColor: 0x0f766e, zoneColor: 0x10b981 },
+  // Zone 4: Verify & Synthesis (Emerald/Teal - right)
+  { id: "citation_verifier", shortLabel: "Verifier", pos: [7.2, 0, 0.8], rotY: 0, shirtColor: 0x059669, zoneColor: 0x10b981, labelY: 1.95 },
+  { id: "final_report", shortLabel: "Report Writer", pos: [7.6, 0, 4.9], rotY: 0, shirtColor: 0x0f766e, zoneColor: 0x10b981, labelY: 1.95 },
 ];
 
-const BRAIN_POS: [number, number, number] = [2.6, 0, -1.5];
-const VAULT_POS: [number, number, number] = [-7.8, 0, 3.6];
+const BRAIN_POS: [number, number, number] = [2.6, 0, -2.5];
+const VAULT_POS: [number, number, number] = [-9.2, 0, 4.2];
+
+// Sequential agentic pipeline path for clear visual flow
+const PIPELINE_CONDUITS: Array<[string, string, number]> = [
+  ["goal_understanding", "planning", 0x3b82f6],
+  ["planning", "tool_selection", 0x6366f1],
+  ["tool_selection", "action_execution", 0xf97316],
+  ["action_execution", "observation_processing", 0xf97316],
+  ["observation_processing", "evaluation_reflection", 0x10b981],
+  ["evaluation_reflection", "decision_engine", 0x4f46e5],
+  ["decision_engine", "human_approval_gate", 0xf59e0b],
+  ["decision_engine", "citation_verifier", 0x10b981],
+  ["citation_verifier", "final_report", 0x0f766e],
+];
+
+function createFloorLabelMesh(text: string, colorHex: string, width = 4.6): THREE.Mesh {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = "700 32px Inter, system-ui, sans-serif";
+    ctx.fillStyle = colorHex;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 12, 48);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width * (96 / 512)), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  return mesh;
+}
 
 export default function AgentCommandCenter3D({
   runtimeByAgent,
   activeAgentId,
+  flowSourceId,
+  flowTargetId,
   selectedAgentId,
   onSelectAgent,
   ragStats,
   brainStats,
   pipelineStats,
   callouts,
+  isReplaying = false,
+  onToggleReplay,
+  replayCaption,
 }: Props) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
+
   const [labelCoords, setLabelCoords] = useState<Record<string, { x: number; y: number }>>({});
-  const [zoomLevel, setZoomLevel] = useState(1);
+  const [containerSize, setContainerSize] = useState({ w: 960, h: 560 });
 
   const activeRef = useRef(activeAgentId);
+  const flowSourceRef = useRef(flowSourceId);
+  const flowTargetRef = useRef(flowTargetId);
   const selectedRef = useRef(selectedAgentId);
   const runtimeRef = useRef(runtimeByAgent);
-  const zoomRef = useRef(zoomLevel);
   const onSelectRef = useRef(onSelectAgent);
 
   activeRef.current = activeAgentId;
+  flowSourceRef.current = flowSourceId;
+  flowTargetRef.current = flowTargetId;
   selectedRef.current = selectedAgentId;
   runtimeRef.current = runtimeByAgent;
-  zoomRef.current = zoomLevel;
   onSelectRef.current = onSelectAgent;
+
+  const resetCamera = () => {
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    if (!cam || !ctrl) return;
+    ctrl.target.set(0, 0, 0.4);
+    cam.position.set(17, 15.5, 17);
+    cam.zoom = 1;
+    cam.updateProjectionMatrix();
+    ctrl.update();
+  };
+
+  const adjustZoom = (delta: number) => {
+    const cam = cameraRef.current;
+    if (!cam) return;
+    cam.zoom = Math.max(0.65, Math.min(2.2, +(cam.zoom + delta).toFixed(2)));
+    cam.updateProjectionMatrix();
+  };
 
   useEffect(() => {
     const container = mountRef.current;
@@ -108,10 +179,12 @@ export default function AgentCommandCenter3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xf1f3fa);
 
-    const width = container.clientWidth || 900;
-    const height = container.clientHeight || 540;
+    const width = container.clientWidth || 960;
+    const height = container.clientHeight || 560;
+    setContainerSize({ w: width, h: height });
+
     const aspect = width / height;
-    const frustumSize = 16;
+    const frustumSize = 16.5;
 
     const camera = new THREE.OrthographicCamera(
       (-frustumSize * aspect) / 2,
@@ -119,12 +192,10 @@ export default function AgentCommandCenter3D({
       frustumSize / 2,
       -frustumSize / 2,
       0.1,
-      100
+      120
     );
-    const baseCamOffset = new THREE.Vector3(16, 15, 16);
-    const lookTarget = new THREE.Vector3(0, 0, 0.5);
-    camera.position.copy(lookTarget).add(baseCamOffset);
-    camera.lookAt(lookTarget);
+    camera.position.set(17, 15.5, 17);
+    cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "default" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -133,65 +204,80 @@ export default function AgentCommandCenter3D({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
-    // Lighting — soft bright studio isometric look matching screenshots
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xdbe2f0, 1.35);
+    // Real OrbitControls: Left-drag rotate, Right-drag/Shift-drag pan, Wheel zoom
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0, 0.4);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.enableRotate = true;
+    controls.enablePan = true;
+    controls.enableZoom = true;
+    controls.minZoom = 0.65;
+    controls.maxZoom = 2.2;
+    controls.minPolarAngle = 0.35;
+    controls.maxPolarAngle = Math.PI / 2.25;
+    controls.screenSpacePanning = true;
+    controls.update();
+    controlsRef.current = controls;
+
+    // Lighting
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xdce3f2, 1.38);
     scene.add(hemiLight);
 
     const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
-    dirLight.position.set(12, 22, 10);
+    dirLight.position.set(14, 24, 12);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 1024;
     dirLight.shadow.mapSize.height = 1024;
     dirLight.shadow.camera.near = 2;
-    dirLight.shadow.camera.far = 50;
-    const d = 14;
+    dirLight.shadow.camera.far = 55;
+    const d = 15;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
     scene.add(dirLight);
 
-    // Floor Slab
-    const floorGeo = new THREE.BoxGeometry(22, 0.4, 15);
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0xf7f8fc, roughness: 0.9 });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
+    // Floor Slab + Grid
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 0.4, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf7f8fc, roughness: 0.9 })
+    );
     floor.position.set(0, -0.2, 0.6);
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Subtle Isometric Grid Lines
-    const grid = new THREE.GridHelper(22, 22, 0xdde3f0, 0xe9edf7);
+    const grid = new THREE.GridHelper(24, 24, 0xdde3f0, 0xe9edf7);
     grid.position.set(0, 0.01, 0.6);
     scene.add(grid);
 
     // Back L-Shaped Office Walls
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xfdfdff, roughness: 0.85 });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(22, 4.6, 0.25), wallMat);
-    backWall.position.set(0, 2.3, -6.9);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 4.8, 0.25), wallMat);
+    backWall.position.set(0, 2.4, -7.4);
     backWall.receiveShadow = true;
     scene.add(backWall);
 
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.6, 15), wallMat);
-    leftWall.position.set(-11, 2.3, 0.6);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.8, 16), wallMat);
+    leftWall.position.set(-12, 2.4, 0.6);
     leftWall.receiveShadow = true;
     scene.add(leftWall);
 
-    // Wallboard Panels (dark display boards on walls)
+    // Dark Wallboards
     const boardMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.4 });
     const leftBoard = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.9, 5.2), boardMat);
-    leftBoard.position.set(-10.82, 2.4, -2.5);
+    leftBoard.position.set(-11.82, 2.5, -2.5);
     scene.add(leftBoard);
 
-    const rightBoard = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.8, 0.08), boardMat);
-    rightBoard.position.set(5.2, 2.5, -6.72);
+    const rightBoard = new THREE.Mesh(new THREE.BoxGeometry(6.6, 1.85, 0.08), boardMat);
+    rightBoard.position.set(6.0, 2.55, -7.22);
     scene.add(rightBoard);
 
-    // Pastel Floor Zone Mats + Outlines
-    function addZoneMat(x: number, z: number, w: number, depth: number, fill: number, border: number) {
-      const matGeo = new THREE.PlaneGeometry(w, depth);
+    // Zone Mats + Crisp Floor Labels
+    function addZoneMat(x: number, z: number, w: number, depth: number, fill: number, border: number, title: string, titleColor: string) {
       const matMesh = new THREE.Mesh(
-        matGeo,
-        new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: 0.85 })
+        new THREE.PlaneGeometry(w, depth),
+        new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: 0.88 })
       );
       matMesh.rotation.x = -Math.PI / 2;
       matMesh.position.set(x, 0.018, z);
@@ -204,14 +290,18 @@ export default function AgentCommandCenter3D({
       );
       line.position.set(x, 0.022, z);
       scene.add(line);
+
+      const label = createFloorLabelMesh(title, titleColor, 5.2);
+      label.position.set(x - w / 2 + 2.75, 0.026, z + depth / 2 - 0.38);
+      scene.add(label);
     }
 
-    addZoneMat(-5.8, -3.1, 7.6, 4.4, 0xeef3ff, 0x3b82f6); // Zone 1: Intake & Plan
-    addZoneMat(-2.5, 1.8, 12.2, 4.2, 0xfff3eb, 0xf97316); // Zone 2: Research & Tools
-    addZoneMat(4.6, 3.8, 9.6, 5.2, 0xecfbf3, 0x10b981); // Zone 3/4: Reflect, Decide, Verify, Report
-    addZoneMat(5.2, -3.6, 5.4, 3.8, 0xf1f5f9, 0x4f46e5); // Director Command Zone
+    addZoneMat(-6.1, -4.3, 8.8, 3.8, 0xeef3ff, 0x3b82f6, "INTAKE & PLAN", "#1D4ED8");
+    addZoneMat(-1.5, 0.7, 12.2, 3.9, 0xfff3eb, 0xf97316, "RESEARCH & TOOLS", "#C2410C");
+    addZoneMat(3.4, 5.0, 12.2, 3.8, 0xecfbf3, 0x10b981, "REFLECT · VERIFY · REPORT", "#047857");
+    addZoneMat(6.4, -4.0, 5.6, 3.8, 0xf1f5f9, 0x4f46e5, "COMMAND", "#3730A3");
 
-    // Decorative Office Plants
+    // Plants
     function addPlant(x: number, z: number) {
       const grp = new THREE.Group();
       const pot = new THREE.Mesh(
@@ -233,13 +323,13 @@ export default function AgentCommandCenter3D({
       grp.position.set(x, 0, z);
       scene.add(grp);
     }
-    addPlant(-9.8, -5.8);
-    addPlant(-0.6, -5.8);
-    addPlant(9.8, -5.8);
-    addPlant(-9.8, 6.2);
-    addPlant(9.8, 6.2);
+    addPlant(-10.8, -6.4);
+    addPlant(-0.8, -6.4);
+    addPlant(10.8, -6.4);
+    addPlant(-10.8, 7.2);
+    addPlant(10.8, 7.2);
 
-    // 3D RAG Vault (Blue Stacked Database Cylinder)
+    // 3D RAG Vault
     const vaultGroup = new THREE.Group();
     vaultGroup.position.set(...VAULT_POS);
     const vaultBodyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.35, metalness: 0.25 });
@@ -278,7 +368,7 @@ export default function AgentCommandCenter3D({
 
     const floorRing = new THREE.Mesh(
       new THREE.RingGeometry(1.15, 1.28, 36),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
     );
     floorRing.rotation.x = -Math.PI / 2;
     floorRing.position.y = 0.03;
@@ -330,16 +420,14 @@ export default function AgentCommandCenter3D({
       g.rotation.y = cfg.rotY;
       g.userData = { agentId: cfg.id };
 
-      // Highlight Ring under desk
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.05, 1.22, 32),
+        new THREE.RingGeometry(1.05, 1.24, 32),
         new THREE.MeshBasicMaterial({ color: cfg.zoneColor, side: THREE.DoubleSide, transparent: true, opacity: 0.0 })
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.03;
       g.add(ring);
 
-      // Desk Top
       const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.1, 0.9), woodMat);
       deskTop.position.set(0, 0.72, -0.25);
       deskTop.castShadow = true;
@@ -348,7 +436,6 @@ export default function AgentCommandCenter3D({
       g.add(deskTop);
       clickableMeshes.push(deskTop);
 
-      // Desk Legs
       for (const lx of [-0.82, 0.82]) {
         for (const lz of [-0.62, 0.12]) {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.7, 0.07), legMat);
@@ -358,7 +445,6 @@ export default function AgentCommandCenter3D({
         }
       }
 
-      // Dual Monitors
       const screenMat1 = new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x0f172a, emissiveIntensity: 0.4 });
       const screenMat2 = new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x0f172a, emissiveIntensity: 0.4 });
       for (const [idx, mx] of [-0.42, 0.42].entries()) {
@@ -376,7 +462,6 @@ export default function AgentCommandCenter3D({
         g.add(scr);
       }
 
-      // Chair + Stylized Agent Avatar
       const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.1, 0.55), chairMat);
       seat.position.set(0, 0.45, 0.55);
       seat.castShadow = true;
@@ -411,72 +496,71 @@ export default function AgentCommandCenter3D({
         head,
         screenMat1,
         screenMat2,
-        labelWorldPos: new THREE.Vector3(cfg.pos[0], 1.78, cfg.pos[2]),
+        labelWorldPos: new THREE.Vector3(cfg.pos[0], cfg.labelY, cfg.pos[2]),
       };
     }
 
-    // Floor Data Conduits connecting Agents -> Shared Brain -> RAG Vault
-    const conduitPoints: Array<[THREE.Vector3, THREE.Vector3, number]> = [
-      [new THREE.Vector3(...BRAIN_POS), new THREE.Vector3(5.2, 0.04, -3.6), 0x4f46e5],
-      [new THREE.Vector3(...BRAIN_POS), new THREE.Vector3(-4.2, 0.04, -3.5), 0x3b82f6],
-      [new THREE.Vector3(...BRAIN_POS), new THREE.Vector3(-2.2, 0.04, 1.8), 0xf97316],
-      [new THREE.Vector3(...BRAIN_POS), new THREE.Vector3(0.5, 0.04, 5.2), 0x10b981],
-      [new THREE.Vector3(...BRAIN_POS), new THREE.Vector3(7.6, 0.04, 4.5), 0x10b981],
-      [new THREE.Vector3(...VAULT_POS), new THREE.Vector3(-2.2, 0.04, 1.8), 0x0284c7],
-    ];
-    for (const [p1, p2, col] of conduitPoints) {
+    // Sequential Agentic Loop Conduits on the Floor
+    for (const [fromId, toId, col] of PIPELINE_CONDUITS) {
+      const a = deskObjects[fromId]?.group.position;
+      const b = deskObjects[toId]?.group.position;
+      if (!a || !b) continue;
       const lineGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(p1.x, 0.04, p1.z),
-        new THREE.Vector3(p2.x, 0.04, p2.z),
+        new THREE.Vector3(a.x, 0.045, a.z),
+        new THREE.Vector3(b.x, 0.045, b.z),
       ]);
       scene.add(
         new THREE.Line(
           lineGeo,
-          new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.35 })
+          new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.42 })
         )
       );
     }
 
-    // Animated Data Pulse Sphere traveling between active agent & Shared Brain
+    // Conduit from Action Runner to RAG Vault + Decision Engine to Shared Brain
+    const actionPos = deskObjects["action_execution"].group.position;
+    scene.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(actionPos.x, 0.045, actionPos.z),
+          new THREE.Vector3(VAULT_POS[0], 0.045, VAULT_POS[2]),
+        ]),
+        new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.45 })
+      )
+    );
+    const dirPos = deskObjects["decision_engine"].group.position;
+    scene.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(dirPos.x, 0.045, dirPos.z),
+          new THREE.Vector3(BRAIN_POS[0], 0.045, BRAIN_POS[2]),
+        ]),
+        new THREE.LineBasicMaterial({ color: 0x4f46e5, transparent: true, opacity: 0.55 })
+      )
+    );
+
+    // Animated Glowing Data Packet Sphere
     const pulseSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(0.16, 14, 14),
+      new THREE.SphereGeometry(0.18, 16, 16),
       new THREE.MeshBasicMaterial({ color: 0x2563eb })
     );
     pulseSphere.position.set(0, -5, 0);
     scene.add(pulseSphere);
 
-    // Mouse Pan / Rotate & Raycasting Click
+    // Click detection (only trigger when mouse moved < 6px so orbit/pan drags never accidentally click)
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let isDragging = false;
-    let dragDistance = 0;
-    let prevX = 0;
-    let prevY = 0;
-    let yawOffset = 0;
+    let downX = 0;
+    let downY = 0;
 
     function onPointerDown(e: PointerEvent) {
-      isDragging = true;
-      dragDistance = 0;
-      prevX = e.clientX;
-      prevY = e.clientY;
-    }
-
-    function onPointerMove(e: PointerEvent) {
-      if (!isDragging) return;
-      const dx = e.clientX - prevX;
-      const dy = e.clientY - prevY;
-      dragDistance += Math.abs(dx) + Math.abs(dy);
-      prevX = e.clientX;
-      prevY = e.clientY;
-      yawOffset = Math.max(-0.55, Math.min(0.55, yawOffset - dx * 0.003));
-      lookTarget.x = Math.max(-4, Math.min(4, lookTarget.x - dx * 0.01));
-      lookTarget.z = Math.max(-3, Math.min(4, lookTarget.z - dy * 0.01));
+      downX = e.clientX;
+      downY = e.clientY;
     }
 
     function onPointerUp(e: PointerEvent) {
-      if (!isDragging) return;
-      isDragging = false;
-      if (dragDistance < 8 && container) {
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (moved < 6 && container) {
         const rect = container.getBoundingClientRect();
         pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -491,13 +575,13 @@ export default function AgentCommandCenter3D({
 
     const dom = renderer.domElement;
     dom.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
+    dom.addEventListener("pointerup", onPointerUp);
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
-      const w = container.clientWidth || 900;
-      const h = container.clientHeight || 540;
+      const w = container.clientWidth || 960;
+      const h = container.clientHeight || 560;
+      setContainerSize({ w, h });
       const asp = w / h;
       camera.left = (-frustumSize * asp) / 2;
       camera.right = (frustumSize * asp) / 2;
@@ -508,7 +592,6 @@ export default function AgentCommandCenter3D({
     });
     resizeObserver.observe(container);
 
-    // Animation Loop
     let rafId = 0;
     const clock = new THREE.Clock();
     const projVec = new THREE.Vector3();
@@ -517,22 +600,12 @@ export default function AgentCommandCenter3D({
     function animate() {
       rafId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
+      controls.update();
 
-      // Apply camera orbit + zoom
-      const rotatedOffset = baseCamOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), yawOffset);
-      camera.position.copy(lookTarget).add(rotatedOffset);
-      camera.lookAt(lookTarget);
-      if (camera.zoom !== zoomRef.current) {
-        camera.zoom = zoomRef.current;
-        camera.updateProjectionMatrix();
-      }
-
-      // Spin Shared Brain
-      brainCore.rotation.y = t * 0.6;
+      brainCore.rotation.y = t * 0.65;
       brainCore.position.y = 1.35 + Math.sin(t * 2) * 0.05;
       (floorRing.material as THREE.MeshBasicMaterial).opacity = 0.45 + 0.3 * Math.sin(t * 3);
 
-      // Update Desk Highlights + Monitor Glows
       const currActive = activeRef.current;
       const currSelected = selectedRef.current;
       const rtMap = runtimeRef.current;
@@ -547,25 +620,25 @@ export default function AgentCommandCenter3D({
         const ringMat = obj.ring.material as THREE.MeshBasicMaterial;
         if (isAct) {
           ringMat.color.setHex(0x2563eb);
-          ringMat.opacity = 0.55 + 0.35 * Math.sin(t * 5);
-          obj.head.position.y = 1.14 + Math.abs(Math.sin(t * 4)) * 0.06;
+          ringMat.opacity = 0.65 + 0.3 * Math.sin(t * 5);
+          obj.head.position.y = 1.14 + Math.abs(Math.sin(t * 5)) * 0.08;
           obj.screenMat1.emissive.setHex(0x2563eb);
           obj.screenMat2.emissive.setHex(0x10b981);
         } else if (st === "paused") {
           ringMat.color.setHex(0xf59e0b);
-          ringMat.opacity = 0.75;
+          ringMat.opacity = 0.8;
           obj.head.position.y = 1.14;
         } else if (st === "error") {
           ringMat.color.setHex(0xef4444);
-          ringMat.opacity = 0.75;
+          ringMat.opacity = 0.8;
           obj.head.position.y = 1.14;
         } else if (isSel) {
           ringMat.color.setHex(0x4f46e5);
-          ringMat.opacity = 0.65;
+          ringMat.opacity = 0.7;
           obj.head.position.y = 1.14;
         } else if (st === "done") {
           ringMat.color.setHex(0x10b981);
-          ringMat.opacity = 0.25;
+          ringMat.opacity = 0.32;
           obj.head.position.y = 1.14;
           obj.screenMat1.emissive.setHex(0x065f46);
           obj.screenMat2.emissive.setHex(0x1e3a8a);
@@ -577,14 +650,17 @@ export default function AgentCommandCenter3D({
         }
       }
 
-      // Animate Data Pulse toward Active Agent & Shared Brain
-      if (currActive && deskObjects[currActive]) {
-        const targetPos = deskObjects[currActive].group.position;
-        const progress = (t * 0.75) % 1;
+      // Animate packet between flowSource -> flowTarget (or Shared Brain -> Active Agent)
+      const srcObj = flowSourceRef.current ? deskObjects[flowSourceRef.current] : null;
+      const dstObj = (flowTargetRef.current || currActive) ? deskObjects[(flowTargetRef.current || currActive)!] : null;
+      if (dstObj) {
+        const startPos = srcObj ? srcObj.group.position : new THREE.Vector3(...BRAIN_POS);
+        const endPos = dstObj.group.position;
+        const progress = (t * 0.85) % 1;
         pulseSphere.position.set(
-          THREE.MathUtils.lerp(BRAIN_POS[0], targetPos.x, progress),
-          0.35 + Math.sin(progress * Math.PI) * 0.45,
-          THREE.MathUtils.lerp(BRAIN_POS[2], targetPos.z, progress)
+          THREE.MathUtils.lerp(startPos.x, endPos.x, progress),
+          0.4 + Math.sin(progress * Math.PI) * 0.55,
+          THREE.MathUtils.lerp(startPos.z, endPos.z, progress)
         );
       } else {
         pulseSphere.position.set(0, -5, 0);
@@ -592,7 +668,6 @@ export default function AgentCommandCenter3D({
 
       renderer.render(scene, camera);
 
-      // Update projected HTML overlay coordinates every 2 frames
       frameCounter++;
       if (frameCounter % 2 === 0 && container) {
         const w = container.clientWidth;
@@ -606,13 +681,14 @@ export default function AgentCommandCenter3D({
             y: (-projVec.y * 0.5 + 0.5) * h,
           };
         }
-        projVec.set(BRAIN_POS[0], 2.25, BRAIN_POS[2]).project(camera);
+        // Offset Shared Brain pill clearly above the sphere so it doesn't cover the sphere
+        projVec.set(BRAIN_POS[0], 2.75, BRAIN_POS[2]).project(camera);
         nextCoords["__brain"] = { x: (projVec.x * 0.5 + 0.5) * w, y: (-projVec.y * 0.5 + 0.5) * h };
 
-        projVec.set(VAULT_POS[0], 2.0, VAULT_POS[2]).project(camera);
+        projVec.set(VAULT_POS[0], 2.35, VAULT_POS[2]).project(camera);
         nextCoords["__vault"] = { x: (projVec.x * 0.5 + 0.5) * w, y: (-projVec.y * 0.5 + 0.5) * h };
 
-        projVec.set(5.2, 2.75, -6.5).project(camera);
+        projVec.set(6.0, 2.75, -7.0).project(camera);
         nextCoords["__board"] = { x: (projVec.x * 0.5 + 0.5) * w, y: (-projVec.y * 0.5 + 0.5) * h };
 
         setLabelCoords(nextCoords);
@@ -624,8 +700,8 @@ export default function AgentCommandCenter3D({
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       dom.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
+      dom.removeEventListener("pointerup", onPointerUp);
+      controls.dispose();
       renderer.dispose();
       if (dom.parentNode === container) container.removeChild(dom);
     };
@@ -636,42 +712,47 @@ export default function AgentCommandCenter3D({
     if (status === "done") return "bg-emerald-500";
     if (status === "paused") return "bg-amber-500 animate-ping";
     if (status === "error") return "bg-rose-500";
-    return "bg-orange-500";
+    return "bg-slate-400";
   };
 
   return (
-    <div className="relative h-[540px] w-full overflow-hidden rounded-2xl border border-slate-200 bg-[#f1f3fa] shadow-sm select-none">
-      {/* Three.js Canvas Mount */}
+    <div className="relative h-[560px] w-full overflow-hidden rounded-2xl border border-slate-200 bg-[#f1f3fa] shadow-sm select-none">
+      {/* Three.js Canvas */}
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
-      {/* Camera Zoom & Legend Controls */}
-      <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-        <span className="rounded-lg bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-sm border border-slate-200">
-          3D Research Floor · Drag to orbit, click any agent desk
-        </span>
-        <div className="flex items-center gap-1 rounded-lg bg-white/95 p-1 shadow-sm border border-slate-200 text-xs">
-          <button
-            onClick={() => setZoomLevel((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}
-            className="rounded px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100"
-            title="Zoom in"
-          >
-            +
-          </button>
-          <button
-            onClick={() => setZoomLevel((z) => Math.max(0.7, +(z - 0.15).toFixed(2)))}
-            className="rounded px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100"
-            title="Zoom out"
-          >
-            −
-          </button>
-          <button
-            onClick={() => setZoomLevel(1)}
-            className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
-          >
-            Reset
-          </button>
+      {/* Top Controls Strip */}
+      <div className="absolute left-3 right-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          <span className="rounded-lg bg-white/95 px-3 py-1.5 text-[11px] font-semibold text-slate-700 shadow-sm border border-slate-200">
+            Left-drag: Rotate · Right-drag: Pan · Scroll: Zoom · Click desk: Inspect
+          </span>
+          <div className="flex items-center gap-1 rounded-lg bg-white/95 p-1 shadow-sm border border-slate-200 text-xs">
+            <button onClick={() => adjustZoom(0.2)} className="rounded px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100">+</button>
+            <button onClick={() => adjustZoom(-0.2)} className="rounded px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100">−</button>
+            <button onClick={resetCamera} className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100">Reset</button>
+          </div>
         </div>
+
+        {onToggleReplay && (
+          <button
+            onClick={onToggleReplay}
+            className={`pointer-events-auto rounded-lg px-3.5 py-1.5 text-xs font-semibold shadow-sm transition ${
+              isReplaying
+                ? "bg-amber-500 text-white hover:bg-amber-600"
+                : "bg-[#2563EB] text-white hover:bg-blue-700"
+            }`}
+          >
+            {isReplaying ? "⏹ Stop Flow Replay" : "▶ Replay Working Flow"}
+          </button>
+        )}
       </div>
+
+      {/* Live Replay Step Ticker */}
+      {replayCaption && (
+        <div className="pointer-events-none absolute left-1/2 bottom-3 z-20 -translate-x-1/2 rounded-full bg-slate-900/95 px-4 py-1.5 text-xs font-medium text-white shadow-lg border border-slate-700">
+          {replayCaption}
+        </div>
+      )}
 
       {/* Projected Wallboard Overlay */}
       {labelCoords["__board"] && (
@@ -693,7 +774,7 @@ export default function AgentCommandCenter3D({
       {labelCoords["__brain"] && (
         <div
           style={{ left: labelCoords["__brain"].x, top: labelCoords["__brain"].y }}
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-indigo-200 bg-white/95 px-2.5 py-1.5 text-[11px] shadow-md"
+          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-indigo-200 bg-white/95 px-2.5 py-1 text-[11px] shadow-md"
         >
           <div className="font-semibold text-slate-900">Shared Brain</div>
           <div className="text-[10px] text-slate-500">
@@ -706,11 +787,11 @@ export default function AgentCommandCenter3D({
       {labelCoords["__vault"] && (
         <div
           style={{ left: labelCoords["__vault"].x, top: labelCoords["__vault"].y }}
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-blue-200 bg-white/95 px-2.5 py-1.5 text-[11px] shadow-md"
+          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-blue-200 bg-white/95 px-2.5 py-1 text-[11px] shadow-md"
         >
           <div className="font-semibold text-slate-900">RAG Vault</div>
           <div className="text-[10px] text-slate-500">
-            {ragStats.chunks} chunks · {ragStats.docs} docs stored
+            {ragStats.chunks} chunks · {ragStats.docs} docs
           </div>
         </div>
       )}
@@ -738,17 +819,19 @@ export default function AgentCommandCenter3D({
         );
       })}
 
-      {/* Dark Floating Callout Popups (matching Zara / Sam / Kabir dark pills with blue CTA) */}
-      {callouts.slice(0, 2).map((c, idx) => {
+      {/* Dark Floating Callout Popups clamped safely inside canvas below top toolbar */}
+      {callouts.slice(0, 1).map((c, idx) => {
         const pt = labelCoords[c.agentId];
         if (!pt) return null;
+        const clampedX = Math.max(150, Math.min(containerSize.w - 150, pt.x));
+        const clampedY = Math.max(82, Math.min(containerSize.h - 60, pt.y + 34));
         return (
           <div
             key={`${c.agentId}-${idx}`}
-            style={{ left: pt.x + 12, top: pt.y - 42 }}
+            style={{ left: clampedX, top: clampedY }}
             className="absolute z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-[#111827]/95 px-3 py-2 text-white shadow-xl border border-slate-700"
           >
-            <div className="max-w-[190px]">
+            <div className="max-w-[195px]">
               <div className="text-[11px] font-bold text-slate-100">{c.agentLabel}</div>
               <div className="truncate text-[11px] text-slate-300">{c.text}</div>
             </div>
