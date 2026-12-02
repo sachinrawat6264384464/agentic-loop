@@ -1,0 +1,359 @@
+{
+  "id": "agenticRunner01",
+  "name": "04 - Agentic Loop RAG Pre-Check & Research Launcher",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agentic-research",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "run-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "agentic-research-webhook-001",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "fastapiWebhookAuth01",
+          "name": "FastAPI Webhook Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst goal = String(body.goal || '').trim();\nif (goal.length < 5) {\n  return [{ json: { valid: false, error: 'goal must be at least 5 characters', raw_body: body } }];\n}\nreturn [{\n  json: {\n    valid: true,\n    dry_run: Boolean(body.dry_run),\n    goal,\n    instructions: String(body.instructions || ''),\n    output_format: body.output_format || 'markdown',\n    use_rag: body.use_rag !== undefined ? Boolean(body.use_rag) : true,\n    use_web: body.use_web !== undefined ? Boolean(body.use_web) : false,\n    enable_hitl: body.enable_hitl !== undefined ? Boolean(body.enable_hitl) : false,\n    max_iterations: body.max_iterations || 3,\n    max_tool_calls: body.max_tool_calls || 4,\n    filename_filter: body.filename_filter || null\n  }\n}];"
+      },
+      "id": "run-validate",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid-input",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "run-if-valid",
+      "name": "Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/api/health",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "run-health",
+      "name": "Check Backend & Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-health-ok",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "ok",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-llm-ready",
+              "leftValue": "={{ $json.llm?.model_ready }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "run-if-ready",
+      "name": "Backend & LLM Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1100, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/api/documents/search",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $('Validate Input').first().json.goal.slice(0, 350), top_k: 3, filename_filter: $('Validate Input').first().json.filename_filter, use_reranker: true }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "run-rag",
+      "name": "Pre-Check Hybrid RAG",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 140]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-not-dry-run",
+              "leftValue": "={{ $('Validate Input').first().json.dry_run }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "run-if-live",
+      "name": "Live Execution?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1560, 140]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/api/research",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ goal: $('Validate Input').first().json.goal, instructions: $('Validate Input').first().json.instructions, output_format: $('Validate Input').first().json.output_format, use_rag: $('Validate Input').first().json.use_rag, use_web: $('Validate Input').first().json.use_web, enable_hitl: $('Validate Input').first().json.enable_hitl, max_iterations: $('Validate Input').first().json.max_iterations, max_tool_calls: $('Validate Input').first().json.max_tool_calls }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "run-start",
+      "name": "Launch Research Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1800, 60]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'launched', session_id: $json.session_id, rag_precheck_hits: $('Pre-Check Hybrid RAG').first().json.count, llm_model: $('Check Backend & Ollama').first().json.llm?.configured_model, ui_live_url: 'http://localhost:3000/research/' + $json.session_id, stream_url: 'http://localhost:8000' + $json.stream_url, trace_url: 'http://localhost:8000' + $json.trace_url, report_download_url: 'http://localhost:8000/api/research/' + $json.session_id + '/report/download' } }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "id": "run-respond-live",
+      "name": "Respond Launched",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2040, 60]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'dry_run_ready', llm_provider: $('Check Backend & Ollama').first().json.llm?.provider, llm_model: $('Check Backend & Ollama').first().json.llm?.configured_model, rag_precheck_hits: $json.count, rag_top_sources: ($json.hits || []).map(h => ({ source: h.title || h.metadata?.filename, score: h.score })), validated_payload: { goal: $('Validate Input').first().json.goal, use_rag: $('Validate Input').first().json.use_rag, use_web: $('Validate Input').first().json.use_web, max_iterations: $('Validate Input').first().json.max_iterations } } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "run-respond-dry",
+      "name": "Respond Dry Run",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1800, 240]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'unavailable', error: 'Agentic Loop backend or Ollama LLM is not ready', health: $json } }}",
+        "options": {
+          "responseCode": 503
+        }
+      },
+      "id": "run-respond-503",
+      "name": "Respond Service Unavailable",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 340]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'bad_request', error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "run-respond-400",
+      "name": "Respond Bad Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [880, 420]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Input Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Valid?": {
+      "main": [
+        [
+          {
+            "node": "Check Backend & Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Backend & Ollama": {
+      "main": [
+        [
+          {
+            "node": "Backend & LLM Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Backend & LLM Ready?": {
+      "main": [
+        [
+          {
+            "node": "Pre-Check Hybrid RAG",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Service Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pre-Check Hybrid RAG": {
+      "main": [
+        [
+          {
+            "node": "Live Execution?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live Execution?": {
+      "main": [
+        [
+          {
+            "node": "Launch Research Session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Dry Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Launch Research Session": {
+      "main": [
+        [
+          {
+            "node": "Respond Launched",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  }
+}

@@ -1,0 +1,263 @@
+{
+  "id": "agenticMonitor01",
+  "name": "03 - Agentic Loop Ops Monitor & Report Digest",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agentic-monitor",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "mon-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "agentic-monitor-webhook-001",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "fastapiWebhookAuth01",
+          "name": "FastAPI Webhook Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/api/health",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "mon-health",
+      "name": "Check Backend Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/api/research",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "mon-sessions",
+      "name": "Fetch Research Sessions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/api/logs/sessions",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "mon-logs",
+      "name": "Fetch Trace Log Audits",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const health = $('Check Backend Health').first().json;\nconst research = $('Fetch Research Sessions').first().json;\nconst logs = $('Fetch Trace Log Audits').first().json;\n\nconst sessions = research.sessions || [];\nconst logList = logs.sessions || [];\nconst logMap = Object.fromEntries(logList.map(l => [l.session_id, l]));\n\nconst failedSessions = sessions\n  .filter(s => s.status === 'failed')\n  .map(s => ({\n    id: s.id,\n    title: s.title,\n    updated_at: s.updated_at,\n    error_count: logMap[s.id]?.error_count ?? null,\n  }));\n\nconst pausedHitl = sessions\n  .filter(s => s.status === 'paused_hitl')\n  .map(s => ({ id: s.id, title: s.title, updated_at: s.updated_at }));\n\nconst completed = sessions.filter(s => s.status === 'completed');\nconst latestCompleted = completed.length > 0 ? completed[0] : null;\n\nreturn [{\n  json: {\n    checked_at_ist: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),\n    backend_status: health.status,\n    app: health.app,\n    llm_provider: health.llm?.provider,\n    llm_model: health.llm?.configured_model,\n    llm_ready: Boolean(health.llm?.model_ready),\n    database_backend: health.database_backend,\n    qdrant_mode: health.qdrant_mode,\n    agent_count: health.agent_count,\n    session_summary: research.summary || {},\n    failed_sessions: failedSessions,\n    paused_hitl_sessions: pausedHitl,\n    unhealthy_trace_count: logList.filter(l => l.healthy === false).length,\n    latest_completed_id: latestCompleted ? latestCompleted.id : '',\n    alert_needed: failedSessions.length > 0 || pausedHitl.length > 0 || !health.llm?.model_ready,\n  }\n}];"
+      },
+      "id": "mon-analyze",
+      "name": "Analyze Project State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-completed",
+              "leftValue": "={{ $json.latest_completed_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "mon-if-completed",
+      "name": "Has Completed Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1400, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://host.docker.internal:8000/api/research/' + $json.latest_completed_id }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "mon-detail",
+      "name": "Fetch Latest Report Detail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const analysis = $('Analyze Project State').first().json;\nconst detail = $input.first().json;\n\nconst evals = detail.evaluations || [];\nconst lastEval = evals.length > 0 ? evals[evals.length - 1] : null;\nconst citations = detail.citations || [];\nconst verifiedCitations = citations.filter(c => c.verified === true).length;\nconst reportMd = detail.report?.markdown_content || '';\n\nreturn [{\n  json: {\n    ...analysis,\n    latest_completed_report: {\n      session_id: detail.id,\n      title: detail.title,\n      iterations: detail.iteration_count,\n      tool_calls: detail.tool_call_count,\n      evaluation: lastEval ? {\n        coverage_score: lastEval.coverage_score,\n        relevance_score: lastEval.relevance_score,\n        source_quality_score: lastEval.source_quality_score,\n        evidence_score: lastEval.evidence_score,\n        decision: lastEval.decision\n      } : null,\n      citations_total: citations.length,\n      citations_verified: verifiedCitations,\n      report_length_chars: reportMd.length,\n      report_preview: reportMd.slice(0, 450),\n      download_url: `http://localhost:8000/api/research/${detail.id}/report/download`\n    }\n  }\n}];"
+      },
+      "id": "mon-digest",
+      "name": "Build Full Ops Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1900, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "mon-respond-full",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2140, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "mon-respond-basic",
+      "name": "Respond Without Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1660, 420]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Check Backend Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Backend Health": {
+      "main": [
+        [
+          {
+            "node": "Fetch Research Sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Research Sessions": {
+      "main": [
+        [
+          {
+            "node": "Fetch Trace Log Audits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Trace Log Audits": {
+      "main": [
+        [
+          {
+            "node": "Analyze Project State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Project State": {
+      "main": [
+        [
+          {
+            "node": "Has Completed Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Completed Session?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Latest Report Detail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Without Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Latest Report Detail": {
+      "main": [
+        [
+          {
+            "node": "Build Full Ops Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Full Ops Digest": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  }
+}

@@ -52,9 +52,11 @@ n8n-local/
 ├── scripts/
 │   └── start_fastapi_demo.ps1      # Starts FastAPI demo server
 ├── workflows/
-│   ├── 00_health_check_demo.json   # Basic Manual Trigger -> Edit Fields check
-│   ├── 01_fastapi_signup_webhook.json # FastAPI -> n8n -> Edit Fields -> Audit Log -> Respond
-│   └── 02_ollama_ai_agent_demo.json   # Webhook -> AI Agent -> Ollama Chat Model (qwen2.5:1.5b)
+│   ├── 00_health_check_demo.json                 # Basic Manual Trigger -> Edit Fields check
+│   ├── 01_fastapi_signup_webhook.json            # FastAPI -> n8n -> Edit Fields -> Audit Log -> Respond
+│   ├── 02_ollama_ai_agent_demo.json              # Webhook -> AI Agent -> Ollama Chat Model (qwen2.5:1.5b)
+│   ├── 03_agentic_loop_monitor_and_digest.json   # Ops Monitor: Backend/Ollama Health + Failed Alerts + Latest Report Digest
+│   └── 04_agentic_loop_research_runner.json      # Safe Launcher: Validation -> Health Guard -> Hybrid RAG Pre-Check -> /api/research
 └── fastapi-demo/
     ├── app.py                      # FastAPI (/health, /signup, /internal/audit-log, /audit-logs)
     ├── requirements.txt
@@ -265,8 +267,16 @@ Ollama (`0.40.19`) runs locally on Windows (`http://127.0.0.1:11434`) with model
 | --- | --- | --- |
 | **n8n UI & Engine** | `http://localhost:5678` (`127.0.0.1:5678`) | Running & healthy (`SQLite` persisted in `n8n_local_data`) |
 | **Local Ollama** | `http://host.docker.internal:11434` (`qwen2.5:1.5b`) | Connected & verified (`200 OK`) |
+| **Agentic Loop Backend** | `http://host.docker.internal:8000` | Live (`03` Monitor & `04` Research Launcher verified against `/api/*`) |
 | **FastAPI Demo** | `http://127.0.0.1:8001` ↔ `localhost:5678` | Tested E2E (start on demand via `.\scripts\start_fastapi_demo.ps1`) |
 | **PostgreSQL 13** | `host.docker.internal:5433` | Port reachable (`OPEN`); add Postgres credential in n8n UI when ready |
+
+### Project-Specific Automations (`d:\agentic loop` on port `8000`)
+1. **`03 - Agentic Loop Ops Monitor & Report Digest`** (`POST http://localhost:5678/webhook/agentic-monitor`, Header `X-Webhook-Secret`):
+   - Checks `/api/health`, `/api/research`, and `/api/logs/sessions` in one run.
+   - Detects failed sessions (`error_count`), `paused_hitl` approvals, and builds a structured digest of the latest completed report (evaluation scores, verified citations, preview, and download URL).
+2. **`04 - Agentic Loop RAG Pre-Check & Research Launcher`** (`POST http://localhost:5678/webhook/agentic-research`, Header `X-Webhook-Secret`):
+   - Validates `goal`, verifies backend + Ollama `model_ready`, queries `/api/documents/search` (Hybrid RAG Qdrant + BM25) first, supports `"dry_run": true`, and otherwise launches `/api/research` returning `session_id`, `stream_url`, `ui_live_url`, and `report_download_url`.
 
 ---
 
