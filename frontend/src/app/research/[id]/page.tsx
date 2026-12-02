@@ -39,6 +39,7 @@ interface AuditResponse {
     error_count: number;
     issues: string[];
   };
+  events?: TraceEvent[];
 }
 
 export default function LiveExecutionPage() {
@@ -51,33 +52,70 @@ export default function LiveExecutionPage() {
   const [hitlNote, setHitlNote] = useState("");
   const [copiedId, setCopiedId] = useState(false);
 
-  async function refreshState() {
+  async function refreshState(): Promise<SessionDetail> {
     const [d, l] = await Promise.all([
       apiFetch<SessionDetail>(`/api/research/${sessionId}`),
       apiFetch<AuditResponse>(`/api/logs/sessions/${sessionId}`),
     ]);
     setDetail(d);
     setAudit(l.audit);
+    if (l.events?.length) {
+      setEvents(l.events);
+    }
+    return d;
   }
 
   useEffect(() => {
-    refreshState().catch(() => {});
-    const source = new EventSource(`${API_BASE}/api/research/${sessionId}/stream`);
-    source.addEventListener("trace", (evt) => {
-      try {
-        const parsed = JSON.parse((evt as MessageEvent).data) as TraceEvent;
-        setEvents((prev) => {
-          const exists = prev.some(
-            (p) => p.timestamp === parsed.timestamp && p.event_type === parsed.event_type && p.agent === parsed.agent
-          );
-          return exists ? prev : [...prev, parsed];
+    let cancelled = false;
+    let source: EventSource | null = null;
+
+    refreshState()
+      .then((d) => {
+        if (cancelled) return;
+        if (d.status === "completed" || d.status === "failed") {
+          return;
+        }
+        source = new EventSource(`${API_BASE}/api/research/${sessionId}/stream`);
+        source.addEventListener("trace", (evt) => {
+          if (cancelled) return;
+          let isTerminal = false;
+          let shouldRefresh = false;
+          try {
+            const parsed = JSON.parse((evt as MessageEvent).data) as TraceEvent;
+            isTerminal =
+              parsed.event_type === "workflow_completed" ||
+              parsed.event_type === "workflow_failed";
+            shouldRefresh =
+              isTerminal ||
+              parsed.event_type === "hitl_paused" ||
+              parsed.event_type === "decision" ||
+              parsed.event_type === "agent_completed";
+            setEvents((prev) => {
+              const exists = prev.some(
+                (p) =>
+                  p.timestamp === parsed.timestamp &&
+                  p.event_type === parsed.event_type &&
+                  p.agent === parsed.agent
+              );
+              return exists ? prev : [...prev, parsed];
+            });
+          } catch {
+            // Ignore malformed SSE payload
+          }
+          if (isTerminal) {
+            source?.close();
+            refreshState().catch(() => {});
+          } else if (shouldRefresh) {
+            refreshState().catch(() => {});
+          }
         });
-      } catch {
-        // Ignore malformed SSE payload
-      }
-      refreshState().catch(() => {});
-    });
-    return () => source.close();
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      source?.close();
+    };
   }, [sessionId]);
 
   async function sendHitl(decision: "approve" | "reject" | "modify" | "stop") {

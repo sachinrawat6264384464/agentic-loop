@@ -186,16 +186,37 @@ export default function DashboardPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const activeSessionStatus = useMemo(
+    () => sessionsData?.sessions.find((s) => s.id === activeSessionId)?.status ?? null,
+    [sessionsData, activeSessionId]
+  );
+
   useEffect(() => {
     if (!activeSessionId) return;
     setIsReplaying(false);
     setReplayIndex(0);
     loadSessionTrace(activeSessionId).catch(() => {});
 
+    // Terminal sessions do not need a live SSE stream; avoids EventSource auto-reconnect storms.
+    if (activeSessionStatus === "completed" || activeSessionStatus === "failed") {
+      return;
+    }
+
+    let closed = false;
     const source = new EventSource(`${API_BASE}/api/research/${activeSessionId}/stream`);
     source.addEventListener("trace", (evt) => {
+      if (closed) return;
+      let isTerminal = false;
+      let shouldRefresh = false;
       try {
         const parsed = JSON.parse((evt as MessageEvent).data) as TraceEvent;
+        isTerminal =
+          parsed.event_type === "workflow_completed" || parsed.event_type === "workflow_failed";
+        shouldRefresh =
+          isTerminal ||
+          parsed.event_type === "hitl_paused" ||
+          parsed.event_type === "decision" ||
+          parsed.event_type === "agent_completed";
         setEvents((prev) => {
           const exists = prev.some(
             (p) =>
@@ -208,11 +229,20 @@ export default function DashboardPage() {
       } catch {
         // Ignore malformed SSE payload
       }
-      loadSessionTrace(activeSessionId).catch(() => {});
-      loadOverview().catch(() => {});
+      if (isTerminal) {
+        closed = true;
+        source.close();
+        loadSessionTrace(activeSessionId).catch(() => {});
+        loadOverview().catch(() => {});
+      } else if (shouldRefresh) {
+        loadSessionTrace(activeSessionId).catch(() => {});
+      }
     });
-    return () => source.close();
-  }, [activeSessionId]);
+    return () => {
+      closed = true;
+      source.close();
+    };
+  }, [activeSessionId, activeSessionStatus]);
 
   const agents = health?.agents ?? [];
 
