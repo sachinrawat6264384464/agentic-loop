@@ -373,7 +373,7 @@ export default function DashboardPage() {
     : undefined;
 
   return (
-    <div className="min-w-0 rounded-2xl bg-[#f3f5fb] p-5 md:p-6 text-slate-900 space-y-4">
+    <div className="min-w-0 rounded-2xl bg-[#f5eef7] p-5 md:p-6 text-slate-900 space-y-4">
       {/* Top Light Command Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
