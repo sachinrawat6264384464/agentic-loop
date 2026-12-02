@@ -136,7 +136,43 @@ async def get_session(session_id: str, db: AsyncSession = Depends(get_db)) -> di
                 "reason": e.reason,
                 "created_at": e.created_at,
             }
-            for e in s.evaluations
+            for e in sorted(s.evaluations, key=lambda x: (x.iteration, x.created_at))
+        ],
+        "tool_executions": [
+            {
+                "task_key": te.task_key,
+                "iteration": te.iteration,
+                "tool_name": te.tool_name,
+                "arguments": te.arguments,
+                "status": te.status,
+                "duration_ms": te.duration_ms,
+                "error_message": te.error_message,
+                "created_at": te.created_at,
+            }
+            for te in sorted(s.tool_executions, key=lambda x: (x.iteration, x.created_at))
+        ],
+        "observations": [
+            {
+                "task_key": ob.task_key,
+                "tool_name": ob.tool_name,
+                "summary": ob.summary,
+                "extracted_facts": ob.extracted_facts,
+                "source_urls": ob.source_urls,
+                "created_at": ob.created_at,
+            }
+            for ob in sorted(s.observations, key=lambda x: x.created_at)
+        ],
+        "agent_executions": [
+            {
+                "iteration": ae.iteration,
+                "agent_name": ae.agent_name,
+                "status": ae.status,
+                "duration_ms": ae.duration_ms,
+                "input_summary": ae.input_summary,
+                "output_summary": ae.output_summary,
+                "created_at": ae.created_at,
+            }
+            for ae in sorted(s.agent_executions, key=lambda x: (x.iteration, x.created_at))
         ],
         "sources": [
             {

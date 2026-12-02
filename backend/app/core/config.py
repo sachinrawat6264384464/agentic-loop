@@ -111,5 +111,15 @@ def get_settings() -> Settings:
             settings.database_url = str(file_vals["DATABASE_URL"])
         if file_vals.get("SYNC_DATABASE_URL"):
             settings.sync_database_url = str(file_vals["SYNC_DATABASE_URL"])
+
+    # Normalize relative SQLite paths to PROJECT_ROOT regardless of current working directory
+    if settings.app_env != "test":
+        for attr in ("database_url", "sync_database_url"):
+            val = getattr(settings, attr)
+            if ":///./" in val:
+                prefix, rel = val.split(":///./", 1)
+                abs_path = (PROJECT_ROOT / rel).resolve().as_posix()
+                setattr(settings, attr, f"{prefix}:///{abs_path}")
+
     settings.ensure_directories()
     return settings

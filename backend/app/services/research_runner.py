@@ -18,36 +18,80 @@ from app.services.event_bus import get_event_bus
 _RUNNING_TASKS: dict[str, asyncio.Task[None]] = {}
 
 
-async def _sync_state_to_db(session_id: str, node_name: str, state_delta: dict[str, Any]) -> None:
+async def _sync_state_to_db(
+    session_id: str,
+    node_name: str,
+    delta: dict[str, Any],
+    latest_state: dict[str, Any],
+) -> None:
     factory = get_session_factory()
     async with factory() as db:
-        iteration = int(state_delta.get("iteration_count", 0))
-        if "goal_analysis" in state_delta:
-            await repo.persist_goal_analysis(db, session_id, state_delta["goal_analysis"])
-        if "task_plan" in state_delta:
-            await repo.sync_tasks(db, session_id, state_delta["task_plan"])
-        if "evaluation" in state_delta and state_delta["evaluation"]:
-            decision_action = (state_delta.get("decision") or {}).get("action", "")
+        iteration = int(latest_state.get("iteration_count", 0))
+
+        # Record every agent node transition in DB
+        await repo.record_agent_execution(
+            db,
+            session_id=session_id,
+            iteration=iteration,
+            agent_name=node_name,
+            status="ok",
+            duration_ms=0,
+            input_summary={"current_task": (latest_state.get("current_task") or {}).get("title", "")},
+            output_summary={"keys": sorted(delta.keys())},
+        )
+
+        if "goal_analysis" in delta:
+            await repo.persist_goal_analysis(db, session_id, latest_state["goal_analysis"])
+        if "task_plan" in delta:
+            await repo.sync_tasks(db, session_id, latest_state["task_plan"])
+
+        if node_name == "action_execution" and delta.get("tool_calls"):
+            last_call = delta["tool_calls"][-1]
+            await repo.record_tool_execution(
+                db,
+                session_id=session_id,
+                task_key=str(last_call.get("task_id", "")),
+                iteration=int(last_call.get("iteration", iteration)),
+                tool_name=str(last_call.get("tool_name", "")),
+                arguments=dict(last_call.get("arguments", {})),
+                status="ok" if last_call.get("success") else "error",
+                duration_ms=int(last_call.get("duration_ms", 0)),
+                error_message=last_call.get("error"),
+            )
+
+        if node_name == "observation_processing" and delta.get("observations"):
+            last_obs = delta["observations"][-1]
+            await repo.record_observation(
+                db,
+                session_id=session_id,
+                task_key=str(last_obs.get("task_id", "")),
+                tool_name=str(last_obs.get("tool_name", "")),
+                summary=str(last_obs.get("summary", "")),
+                extracted_facts=list(last_obs.get("extracted_facts", [])),
+                source_urls=list(last_obs.get("source_urls", [])),
+            )
+
+        if node_name == "decision_engine" and latest_state.get("evaluation"):
+            decision_action = (latest_state.get("decision") or {}).get("action", "")
             await repo.record_evaluation(
                 db,
                 session_id=session_id,
                 iteration=iteration,
-                evaluation=state_delta["evaluation"],
+                evaluation=latest_state["evaluation"],
                 decision=decision_action,
             )
-        if "decision" in state_delta and state_delta["decision"]:
-            # Update latest evaluation decision if needed
-            pass
-        if "final_report" in state_delta and state_delta["final_report"]:
+
+        if delta.get("final_report"):
             await repo.persist_sources_and_report(
                 db,
                 session_id=session_id,
-                sources=state_delta.get("retrieved_documents", []),
-                citations=state_delta.get("citations", []),
-                report_markdown=state_delta["final_report"],
-                report_format=state_delta.get("output_format", "markdown"),
-                verification_summary=state_delta.get("verification_report") or {},
+                sources=latest_state.get("retrieved_documents", []),
+                citations=latest_state.get("citations", []),
+                report_markdown=delta["final_report"],
+                report_format=latest_state.get("output_format", "markdown"),
+                verification_summary=latest_state.get("verification_report") or {},
             )
+
         await repo.record_checkpoint_ref(
             db,
             session_id=session_id,
@@ -105,7 +149,7 @@ async def execute_research_session(
 
                     if isinstance(delta, dict):
                         latest_state.update(delta)
-                        await _sync_state_to_db(session_id, node_name, latest_state)
+                        await _sync_state_to_db(session_id, node_name, delta, latest_state)
                         async with factory() as db:
                             await repo.update_session_status(
                                 db,

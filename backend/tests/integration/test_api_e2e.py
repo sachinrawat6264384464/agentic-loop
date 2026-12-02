@@ -75,6 +75,11 @@ def test_full_api_e2e_upload_research_logs_and_report() -> None:
         assert detail["status"] == "completed"
         assert detail["report"] is not None
         assert len(detail["tasks"]) >= 2
+        assert len(detail["tool_executions"]) >= 1
+        assert len(detail["observations"]) >= 1
+        assert len(detail["agent_executions"]) >= 5
+        assert len(detail["evaluations"]) >= 1
+        assert detail["evaluations"][-1]["decision"] != ""
 
         # 6. Manual log audit API check + lightweight summary endpoint + system log tail
         audit_res = client.get(f"/api/logs/sessions/{sid}")

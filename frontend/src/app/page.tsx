@@ -57,13 +57,51 @@ interface SessionDetail {
   tool_call_count: number;
   error_message: string | null;
   pending_hitl: Record<string, unknown> | null;
+  goal: {
+    raw_prompt: string;
+    primary_goal: string;
+    topic: string;
+    requirements: string[];
+    expected_output: string;
+  } | null;
+  tasks: Array<{
+    task_key: string;
+    title: string;
+    assigned_tool: string;
+    status: string;
+  }>;
   evaluations: Array<{
     iteration: number;
+    goal_complete?: boolean;
     coverage_score: number;
     relevance_score: number;
     source_quality_score: number;
     evidence_score: number;
+    decision?: string;
     reason: string;
+  }>;
+  tool_executions: Array<{
+    task_key: string;
+    iteration: number;
+    tool_name: string;
+    arguments: Record<string, unknown>;
+    status: string;
+    duration_ms: number;
+    error_message: string | null;
+  }>;
+  observations: Array<{
+    task_key: string;
+    tool_name: string;
+    summary: string;
+    extracted_facts: string[];
+    source_urls: string[];
+  }>;
+  agent_executions: Array<{
+    iteration: number;
+    agent_name: string;
+    status: string;
+    duration_ms: number;
+    output_summary: string;
   }>;
 }
 
@@ -93,7 +131,6 @@ export default function DashboardPage() {
   const [quickGoal, setQuickGoal] = useState("");
   const [launching, setLaunching] = useState(false);
   const [showLauncher, setShowLauncher] = useState(false);
-  const [useMockForQuickRun, setUseMockForQuickRun] = useState(true);
   const [error, setError] = useState("");
 
   // Replay Flow State
@@ -109,7 +146,14 @@ export default function DashboardPage() {
     setSessionsData(s);
     setHealth(h);
     setDocsData(d);
-    if (!activeSessionId && s.sessions.length > 0) {
+    if (s.sessions.length === 0) {
+      setActiveSessionId(null);
+      setSessionDetail(null);
+      setEvents([]);
+      setAudit(null);
+      return;
+    }
+    if (!activeSessionId || !s.sessions.some((x) => x.id === activeSessionId)) {
       const preferred =
         s.sessions.find((x) => x.status === "running" || x.status === "paused_hitl") ||
         s.sessions.find((x) => x.status === "completed") ||
@@ -210,18 +254,12 @@ export default function DashboardPage() {
     setLaunching(true);
     setError("");
     try {
-      if (useMockForQuickRun) {
-        await apiFetch("/api/settings", {
-          method: "PATCH",
-          body: JSON.stringify({ llm_provider: "mock" }),
-        });
-      }
       const res = await apiFetch<{ session_id: string }>("/api/research", {
         method: "POST",
         body: JSON.stringify({
           goal: goalText.trim(),
           output_format: "markdown",
-          use_web: !useMockForQuickRun,
+          use_web: true,
           use_rag: true,
           enable_hitl: false,
         }),
@@ -330,6 +368,60 @@ export default function DashboardPage() {
       evidence: Math.round(last?.evidence_score ?? 0),
       iteration: sessionDetail?.iteration_count ?? 0,
     };
+  }, [sessionDetail]);
+
+  const loopBreakdown = useMemo(() => {
+    const toolExecs = sessionDetail?.tool_executions ?? [];
+    const observations = sessionDetail?.observations ?? [];
+    const evaluations = sessionDetail?.evaluations ?? [];
+    const tasksByKey = new Map((sessionDetail?.tasks ?? []).map((t) => [t.task_key, t]));
+    const obsByTask = new Map<string, (typeof observations)[number]>();
+    for (const ob of observations) {
+      obsByTask.set(ob.task_key, ob);
+    }
+
+    const iterSet = new Set<number>();
+    toolExecs.forEach((te) => iterSet.add(te.iteration || 1));
+    evaluations.forEach((ev) => iterSet.add(ev.iteration || 1));
+    const iterations = Array.from(iterSet).sort((a, b) => a - b);
+
+    const rows = iterations.map((iterNum) => {
+      const execs = toolExecs.filter((te) => (te.iteration || 1) === iterNum);
+      const evalRec = evaluations.find((ev) => (ev.iteration || 1) === iterNum) ?? null;
+      const items = execs.map((te) => {
+        const ob = obsByTask.get(te.task_key);
+        const taskMeta = tasksByKey.get(te.task_key);
+        const rawQuery =
+          (te.arguments?.query as string | undefined) ||
+          (te.arguments?.expression as string | undefined) ||
+          (te.arguments?.url as string | undefined) ||
+          taskMeta?.title ||
+          te.tool_name;
+        return {
+          taskKey: te.task_key,
+          toolName: te.tool_name,
+          query: rawQuery,
+          status: te.status,
+          durationMs: te.duration_ms,
+          errorMessage: te.error_message,
+          answerSummary: ob?.summary || "",
+          extractedFacts: ob?.extracted_facts ?? [],
+          sourceUrls: ob?.source_urls ?? [],
+        };
+      });
+      const answerFound = Boolean(
+        evalRec && (evalRec.goal_complete || evalRec.decision === "finish_and_synthesize")
+      );
+      return {
+        iteration: iterNum,
+        items,
+        evaluation: evalRec,
+        answerFound,
+      };
+    });
+
+    const foundAt = rows.find((r) => r.answerFound)?.iteration ?? null;
+    return { rows, foundAt };
   }, [sessionDetail]);
 
   const callouts: FloatingCallout[] = useMemo(() => {
@@ -472,16 +564,20 @@ export default function DashboardPage() {
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-blue-700">
-              Launch Live Research Directly on 3D Floor
+              Launch Live Research Directly on 3D Floor (Real LLM + Hybrid RAG + Web)
             </span>
-            <label className="flex items-center gap-2 text-xs text-slate-600">
-              <input
-                type="checkbox"
-                checked={useMockForQuickRun}
-                onChange={(e) => setUseMockForQuickRun(e.target.checked)}
-              />
-              Use Mock mode (run instantly without Ollama/API key)
-            </label>
+            {health?.llm?.available ? (
+              <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                LLM Ready: {String(health.llm.provider)} / {String(health.llm.model || "")}
+              </span>
+            ) : (
+              <Link
+                href="/settings"
+                className="rounded-full bg-amber-50 border border-amber-300 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                LLM Offline ({String(health?.llm?.provider || "-")}) · Configure in Settings ▸
+              </Link>
+            )}
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -489,7 +585,7 @@ export default function DashboardPage() {
               required
               value={quickGoal}
               onChange={(e) => setQuickGoal(e.target.value)}
-              placeholder="e.g., Research Agentic RAG architecture and compare LangGraph vs CrewAI"
+              placeholder="Ask a real question (e.g., Summarize skills and experience from RITIK MOTWANI resume.pdf)"
               className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
             <button
@@ -694,19 +790,195 @@ export default function DashboardPage() {
                       Open Full Logs
                     </Link>
                   )}
-                  {sessionDetail?.status === "completed" && activeSessionId && (
-                    <Link
-                      href={`/reports/${activeSessionId}`}
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                    >
-                      View Report
-                    </Link>
-                  )}
+                  {(sessionDetail?.status === "completed" || sessionDetail?.status === "failed") &&
+                    activeSessionId && (
+                      <Link
+                        href={`/reports/${activeSessionId}`}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                      >
+                        View Report
+                      </Link>
+                    )}
                 </div>
               )}
             </div>
           </aside>
         )}
+      </div>
+
+      {/* User Question -> Loop Iterations -> Answers & Shared Brain Division */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
+                Question · Loop Count · Per-Iteration Answers
+              </h3>
+              <p className="text-xs text-slate-500">
+                Saved in database & updated live per iteration — see what the user asked, what each loop returned, and when the right answer was found.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 font-semibold text-blue-700">
+                Loops Run: {sessionDetail?.iteration_count ?? 0}
+              </span>
+              <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 font-semibold text-indigo-700">
+                Tool Queries: {sessionDetail?.tool_call_count ?? 0}
+              </span>
+              {loopBreakdown.foundAt ? (
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 font-semibold text-emerald-700">
+                  Right Answer Found: Loop #{loopBreakdown.foundAt} ✓
+                </span>
+              ) : sessionDetail?.status === "failed" ? (
+                <span className="rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 font-semibold text-rose-700">
+                  Failed Before Completion
+                </span>
+              ) : (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-600">
+                  Status: {sessionDetail?.status || "idle"}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              USER QUESTION (GOAL PROMPT)
+            </div>
+            <div className="mt-1 text-sm font-semibold text-slate-900">
+              {sessionDetail?.goal?.raw_prompt ||
+                sessionDetail?.title ||
+                "No active session yet — click '+ New research' or open New Research to ask a real question."}
+            </div>
+            {sessionDetail?.error_message && (
+              <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                Error: {sessionDetail.error_message}
+              </div>
+            )}
+          </div>
+
+          {loopBreakdown.rows.length > 0 ? (
+            <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+              {loopBreakdown.rows.map((row) => (
+                <div
+                  key={row.iteration}
+                  className={`rounded-xl border p-3.5 space-y-2.5 ${
+                    row.answerFound
+                      ? "border-emerald-300 bg-emerald-50/40"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                        Loop #{row.iteration}
+                      </span>
+                      {row.answerFound && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                          Correct Answer Confirmed ✓
+                        </span>
+                      )}
+                    </div>
+                    {row.evaluation && (
+                      <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
+                        <span>Cov: {Math.round(row.evaluation.coverage_score)}%</span>
+                        <span>Evid: {Math.round(row.evaluation.evidence_score)}%</span>
+                        <span className="font-mono font-semibold text-indigo-700">
+                          {row.evaluation.decision || "continue"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {row.items.length > 0 ? (
+                    <div className="space-y-2">
+                      {row.items.map((item) => (
+                        <div
+                          key={item.taskKey}
+                          className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5 text-xs space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800">
+                              <span className="font-mono text-blue-700">[{item.toolName}]</span> Query:{" "}
+                              {item.query}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {item.status} · {item.durationMs}ms
+                            </span>
+                          </div>
+                          {item.answerSummary ? (
+                            <div className="text-slate-700">
+                              <strong className="text-slate-800">Answer:</strong> {item.answerSummary}
+                            </div>
+                          ) : item.errorMessage ? (
+                            <div className="text-rose-700">Tool error: {item.errorMessage}</div>
+                          ) : null}
+                          {item.extractedFacts.length > 0 && (
+                            <ul className="list-disc pl-4 text-[11px] text-slate-600 space-y-0.5">
+                              {item.extractedFacts.slice(0, 3).map((fact, idx) => (
+                                <li key={idx}>{fact}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-500">
+                      Evaluation / synthesis step ran without extra tool calls in this iteration.
+                    </div>
+                  )}
+
+                  {row.evaluation?.reason && (
+                    <div className="text-[11px] text-slate-600 border-t border-slate-100 pt-1.5">
+                      <strong className="text-slate-700">Director Decision Reason:</strong>{" "}
+                      {row.evaluation.reason}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+              No loop iterations recorded in database yet. Run a real query to see step-by-step queries, tool answers, and convergence here.
+            </div>
+          )}
+        </div>
+
+        {/* Clear Shared Brain vs Agents Responsibility Split */}
+        <div className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <div>
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
+              Shared Brain vs Agent Division
+            </h3>
+            <p className="text-xs text-slate-500">
+              Clear separation between shared state memory and specialized workers.
+            </p>
+          </div>
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs space-y-1">
+            <div className="font-bold text-indigo-900">🧠 Shared Brain (ResearchState + SQLite DB)</div>
+            <p className="text-indigo-800/90 leading-relaxed">
+              Holds the user goal, loop counter (<code>iteration_count</code>), tool call budget, collected sources &amp; observations, missing gaps, and checkpoint history so every agent reads/writes one source of truth.
+            </p>
+          </div>
+          <div className="space-y-2 text-xs">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <strong className="text-slate-900">1. Goal + Planner:</strong> Parses prompt &amp; breaks it into sub-tasks.
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <strong className="text-slate-900">2. Tool Router + Action Runner:</strong> Queries Qdrant/BM25 RAG Vault, Web Search, and Python/Calc tools.
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <strong className="text-slate-900">3. Observer + Evaluator:</strong> Extracts facts, scores coverage/evidence, and flags missing requirements.
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <strong className="text-slate-900">4. Director + HITL Gate:</strong> Decides loop vs stop and pauses for human approval when needed.
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <strong className="text-slate-900">5. Verifier + Report Writer:</strong> Audits citations against sources and writes the final Markdown report.
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Bottom Action & Queue Cards */}
