@@ -98,10 +98,19 @@ def ingest(file_path: Path = typer.Argument(..., exists=True, help="PDF, DOCX, T
 
 
 @app.command("logs")
-def inspect_logs(session_id: str = typer.Argument(..., help="Session UUID to inspect.")) -> None:
+def inspect_logs(
+    session_id: str = typer.Argument(..., help="Session UUID to inspect."),
+    json_output: bool = typer.Option(False, "--json", help="Print raw JSON audit and events instead of tables."),
+) -> None:
     """Manually inspect execution trace logs and verify agentic loop health."""
+    import json
+
     events = read_session_trace(session_id)
     audit = audit_session_trace(events)
+
+    if json_output:
+        typer.echo(json.dumps({"session_id": session_id, "audit": audit, "events": events}, indent=2, default=str))
+        return
 
     table = Table(title=f"Execution Trace — {session_id}")
     table.add_column("Iter", justify="right")
