@@ -64,7 +64,7 @@ cd "d:\agentic loop"
 .\scripts\start_frontend.ps1
 ```
 Open **http://localhost:3000** in your browser:
-- **Dashboard** (`/`): Task counts, LLM/DB/Tool diagnostics, recent sessions.
+- **3D Isometric Command Center Dashboard** (`/`): Interactive Three.js virtual office (`Left-drag`: rotate, `Right-drag`: pan, `Scroll`: zoom) showing all 9 specialized agents + HITL gate, `RAG Vault`, `Shared Brain`, `PIPELINE TODAY` wallboard, clickable **Agent Inspector Drawer**, and **`▶ Replay Working Flow`**.
 - **New Research** (`/research/new`): Submit a goal, upload PDF/DOCX/TXT into RAG, toggle Web/RAG/HITL.
 - **Live Loop & Logs** (`/research/<id>`): Watch SSE events stream in real time (current agent, iteration, tool calls, evaluation scores, decision routing, HITL approve/reject/modify/stop, and manual log audit).
 - **Report** (`/reports/<id>`): View structured Markdown report, citation verification ledger, and download `.md`.
