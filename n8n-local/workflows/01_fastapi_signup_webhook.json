@@ -1,0 +1,156 @@
+{
+  "id": "signupWebhook001",
+  "name": "01 - Automated User Registration (FastAPI Webhook)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "user-signup",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "user-signup-webhook-001",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "fastapiWebhookAuth01",
+          "name": "FastAPI Webhook Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f-user-id",
+              "name": "user_id",
+              "value": "={{ $json.body.user_id }}",
+              "type": "string"
+            },
+            {
+              "id": "f-email",
+              "name": "email",
+              "value": "={{ $json.body.email }}",
+              "type": "string"
+            },
+            {
+              "id": "f-welcome",
+              "name": "welcome_message",
+              "value": "=Welcome {{ $json.body.full_name }}! Your {{ $json.body.role }} account is ready.",
+              "type": "string"
+            },
+            {
+              "id": "f-admin",
+              "name": "admin_alert",
+              "value": "=New user registered: {{ $json.body.full_name }} ({{ $json.body.email }}) [role={{ $json.body.role }}]",
+              "type": "string"
+            },
+            {
+              "id": "f-mode",
+              "name": "notification_mode",
+              "value": "mock",
+              "type": "string"
+            },
+            {
+              "id": "f-time",
+              "name": "processed_at",
+              "value": "={{ $now.setZone('Asia/Kolkata').toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-edit-fields",
+      "name": "Edit Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8001/internal/audit-log",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow_id: $workflow.id, execution_id: $execution.id, user_id: $json.user_id, email: $json.email, welcome_message: $json.welcome_message, admin_alert: $json.admin_alert, notification_mode: $json.notification_mode, processed_at: $json.processed_at }) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "node-http-audit",
+      "name": "Log Execution to FastAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "fastapiWebhookAuth01",
+          "name": "FastAPI Webhook Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'processed', workflow: $workflow.name, execution_id: $execution.id, welcome_notification: $('Edit Fields').item.json.welcome_message, admin_notification: $('Edit Fields').item.json.admin_alert, notification_mode: $('Edit Fields').item.json.notification_mode, processed_at: $('Edit Fields').item.json.processed_at, audit_logged: $json.status === 'logged' } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-ok",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Log Execution to FastAPI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Execution to FastAPI": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  }
+}

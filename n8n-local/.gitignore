@@ -1,0 +1,22 @@
+# Never commit secrets or local environment files
+.env
+.env.*
+!.env.example
+
+# Local data / logs / SQLite backups
+data/
+backups/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.jsonl
+
+# Python virtualenvs & caches (for demo integration)
+.venv/
+__pycache__/
+*.py[cod]
+
+# OS
+.DS_Store
+Thumbs.db
