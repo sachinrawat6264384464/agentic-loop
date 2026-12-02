@@ -46,6 +46,16 @@ async def inspect_session_logs(session_id: str) -> dict:
     }
 
 
+@router.get("/sessions/{session_id}/summary")
+async def inspect_session_summary(session_id: str) -> dict:
+    events = read_session_trace(session_id)
+    audit = audit_session_trace(events)
+    return {
+        "session_id": session_id,
+        "audit": audit,
+    }
+
+
 @router.get("/system")
 async def tail_system_logs(lines: int = 100) -> dict:
     settings = get_settings()
