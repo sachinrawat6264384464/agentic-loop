@@ -49,6 +49,7 @@ export default function LiveExecutionPage() {
   const [events, setEvents] = useState<TraceEvent[]>([]);
   const [audit, setAudit] = useState<AuditResponse["audit"] | null>(null);
   const [hitlNote, setHitlNote] = useState("");
+  const [copiedId, setCopiedId] = useState(false);
 
   async function refreshState() {
     const [d, l] = await Promise.all([
@@ -104,6 +105,16 @@ export default function LiveExecutionPage() {
           <h2 className="text-2xl font-bold text-white">{detail?.title || "Live Agent Execution"}</h2>
         </div>
         <div className="flex items-center gap-3">
+          <button
+            onClick={() => {
+              navigator.clipboard?.writeText(sessionId).catch(() => {});
+              setCopiedId(true);
+              setTimeout(() => setCopiedId(false), 1500);
+            }}
+            className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            {copiedId ? "Copied ID ✓" : "Copy Session ID"}
+          </button>
           <button
             onClick={() => refreshState()}
             className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
