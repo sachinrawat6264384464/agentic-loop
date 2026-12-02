@@ -28,7 +28,7 @@ async def final_report_node(state: ResearchState) -> dict[str, Any]:
     unavailable_tasks = [t["title"] for t in state.get("task_plan", []) if t.get("status") == "unavailable"]
 
     findings_text = "\n".join(
-        f"- [{o.get('task_id')}] {o.get('summary')} | Facts: {o.get('extracted_facts', [])}"
+        f"- [{o.get('task_id')}] {o.get('summary')} | Facts: {o.get('extracted_facts', [])[:3]}"
         for o in observations
     )
     verified_cits = [c for c in citations if c.get("verified")]
@@ -40,25 +40,38 @@ async def final_report_node(state: ResearchState) -> dict[str, Any]:
         f"Termination Reason: {decision.get('reason', 'Completed')}\n"
         f"Unavailable / Failed Subtasks: {unavailable_tasks}\n"
         f"Verification Summary: {verification.get('verified_claims', 0)}/{verification.get('total_claims', 0)} claims verified.\n"
-        f"Observations:\n{findings_text}\n\n"
-        f"Verified Claims: {[c['claim'] for c in verified_cits]}\n"
-        f"Unverified Claims (flag explicitly if mentioned): {[c['claim'] for c in unverified_cits]}\n"
-        f"Available Sources: {[{'title': s.get('title'), 'url': s.get('url')} for s in sources]}"
+        f"Observations:\n{findings_text[:3500]}\n\n"
+        f"Verified Claims: {[c['claim'][:220] for c in verified_cits[:6]]}\n"
+        f"Unverified Claims: {[c['claim'][:180] for c in unverified_cits[:4]]}\n"
+        f"Available Sources: {[{'title': s.get('title'), 'url': s.get('url')} for s in sources[:8]]}"
     )
 
     try:
         body = await llm.generate_text(
             system_prompt=REPORT_SYSTEM_PROMPT,
             user_prompt=user_prompt,
-            max_tokens=900,
+            max_tokens=500,
         )
     except Exception as exc:
-        facts_md = "\n".join(f"- {c['claim']}" for c in verified_cits) or "- See retrieved sources below."
+        all_facts: list[str] = []
+        seen_facts: set[str] = set()
+        for o in observations:
+            for fact in o.get("extracted_facts", []):
+                norm = " ".join(str(fact).split())
+                if norm and norm not in seen_facts:
+                    seen_facts.add(norm)
+                    all_facts.append(str(fact).strip())
+        for c in verified_cits:
+            norm = " ".join(str(c.get("claim", "")).split())
+            if norm and norm not in seen_facts:
+                seen_facts.add(norm)
+                all_facts.append(str(c["claim"]).strip())
+        facts_md = "\n".join(f"- {f}" for f in all_facts) or "- See retrieved sources below."
         body = (
             f"# Research Report: {state['raw_goal']}\n\n"
             f"## Executive Summary\n"
-            f"Report synthesized from collected verified findings (LLM narrative fallback: {exc}).\n\n"
-            f"## Verified Findings\n{facts_md}\n"
+            f"Report synthesized from collected observations and retrieved findings (LLM narrative fallback: {exc}).\n\n"
+            f"## Extracted Findings\n{facts_md}\n"
         )
 
     if unavailable_tasks:

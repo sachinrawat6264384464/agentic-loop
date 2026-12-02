@@ -53,8 +53,8 @@ async def observation_node(state: ResearchState) -> dict[str, Any]:
     else:
         llm = get_llm_provider(cfg.get("llm_provider"), cfg.get("llm_model"))
         evidence_text = "\n\n".join(
-            f"Title: {it.get('title')}\nURL: {it.get('url')}\nSnippet: {str(it.get('snippet') or it.get('content'))[:900]}"
-            for it in items[:5]
+            f"Title: {it.get('title')}\nURL: {it.get('url')}\nSnippet: {str(it.get('snippet') or it.get('content'))[:550]}"
+            for it in items[:3]
         )
         user_prompt = (
             f"Task ID: {current_task['task_id']}\n"
