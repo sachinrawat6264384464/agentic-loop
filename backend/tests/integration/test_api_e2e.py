@@ -76,7 +76,7 @@ def test_full_api_e2e_upload_research_logs_and_report() -> None:
         assert detail["report"] is not None
         assert len(detail["tasks"]) >= 2
 
-        # 6. Manual log audit API check
+        # 6. Manual log audit API check + lightweight summary endpoint + system log tail
         audit_res = client.get(f"/api/logs/sessions/{sid}")
         assert audit_res.status_code == 200
         audit = audit_res.json()["audit"]
@@ -84,6 +84,14 @@ def test_full_api_e2e_upload_research_logs_and_report() -> None:
         assert audit["completed"] is True
         assert audit["error_count"] == 0
         assert "decision_engine" in audit["agents_seen"]
+
+        summary_res = client.get(f"/api/logs/sessions/{sid}/summary")
+        assert summary_res.status_code == 200
+        assert summary_res.json()["audit"]["healthy"] is True
+
+        sys_res = client.get("/api/logs/system?lines=20")
+        assert sys_res.status_code == 200
+        assert "lines" in sys_res.json()
 
         # 7. Download report markdown
         dl = client.get(f"/api/research/{sid}/report/download")
